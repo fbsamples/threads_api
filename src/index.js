@@ -106,6 +106,7 @@ const PARAMS__CROSSRESHARE_TO_IG = 'crossreshare_to_ig';
 const PARAMS__CROSSRESHARE_TO_IG_DARK_MODE = 'crossreshare_to_ig_dark_mode';
 const PARAMS__DELETE_CONFIG = 'delete_config';
 const PARAMS__DELETE_QUOTA_USAGE = 'delete_quota_usage';
+const PARAMS__ENABLE_REPLY_APPROVALS = 'enable_reply_approvals';
 const PARAMS__FIELDS = 'fields';
 const PARAMS__HIDE = 'hide';
 const PARAMS__INPUT_TOKEN = 'input_token';
@@ -868,6 +869,7 @@ app.post(
             ghostPostMedia,
             isMadeWithAI,
             instagramStoryMode = 'off',
+            enableReplyApprovals,
         } = req.body;
 
         const pollOptions = [
@@ -987,6 +989,23 @@ app.post(
             });
         }
 
+        if (
+            enableReplyApprovals !== undefined &&
+            enableReplyApprovals !== 'on'
+        ) {
+            return res.status(400).json({
+                error: true,
+                message: 'Check the reply approvals option and try again.',
+            });
+        }
+        const replyApprovalsEnabled = enableReplyApprovals === 'on';
+        if (replyApprovalsEnabled && ghostPostMedia) {
+            return res.status(400).json({
+                error: true,
+                message: 'Ghost posts do not support reply approvals.',
+            });
+        }
+
         if (!['off', 'light', 'dark'].includes(instagramStoryMode)) {
             return res.status(400).json({
                 error: true,
@@ -1005,6 +1024,8 @@ app.post(
         };
         if (locationID) params[PARAMS__LOCATION_ID] = locationID;
         if (discloseAI) params[PARAMS__IS_MADE_WITH_AI] = true;
+        if (replyApprovalsEnabled)
+            params[PARAMS__ENABLE_REPLY_APPROVALS] = true;
         if (instagramStoryMode !== 'off') {
             params[PARAMS__CROSSRESHARE_TO_IG] = true;
         }

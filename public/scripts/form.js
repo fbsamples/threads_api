@@ -108,6 +108,15 @@ function isFormDataValid(data) {
 async function processFormAsync(urlGenerator) {
     const form = document.getElementById('form');
     const uncertaintyMessage = document.getElementById('publish-uncertainty');
+    const formError = document.getElementById('form-error');
+    function showError(message) {
+        if (formError) {
+            formError.textContent = message;
+            formError.hidden = false;
+        } else {
+            alert(message);
+        }
+    }
     let submitting = false;
     function showUnconfirmedPublish() {
         uncertaintyMessage.textContent =
@@ -117,6 +126,10 @@ async function processFormAsync(urlGenerator) {
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (submitting) return;
+        if (formError) {
+            formError.textContent = '';
+            formError.hidden = true;
+        }
 
         const button = document.getElementById('submit');
         const formData = new FormData(e.target, button);
@@ -210,9 +223,9 @@ async function processFormAsync(urlGenerator) {
                 unconfirmed = true;
                 showUnconfirmedPublish();
             } else if (response.ok) {
-                alert('The server returned an unexpected response.');
+                showError('The server returned an unexpected response.');
             } else {
-                alert(
+                showError(
                     typeof data?.message === 'string' && data.message.trim()
                         ? data.message
                         : 'Unable to submit the form. Reload the page and try again.'
@@ -223,7 +236,7 @@ async function processFormAsync(urlGenerator) {
                 unconfirmed = true;
                 showUnconfirmedPublish();
             } else {
-                alert('Unable to submit the form.');
+                showError('Unable to submit the form.');
             }
         } finally {
             onAsyncRequestEnded();

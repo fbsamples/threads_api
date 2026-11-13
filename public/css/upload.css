@@ -109,6 +109,10 @@
     text-align: left;
 }
 
+.upload-form .reply-approvals-option {
+    margin-top: 0.75rem;
+}
+
 .upload-form #ghost-post-img {
     width: 1.5rem;
     height: 1.5rem;

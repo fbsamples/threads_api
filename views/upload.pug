@@ -46,6 +46,10 @@ block content
                 option(value='mentioned_only') Mentioned Only
                 option(value='parent_post_author_only') Parent Post Author Only
                 option(value='followers_only') Followers Only
+            div.reply-approvals-option
+                label.upload-checkbox(for='enable-reply-approvals')
+                    input#enable-reply-approvals(type='checkbox' name='enableReplyApprovals' value='on')
+                    | Enable Reply Approvals
 
         div.topic-tag-media-control.upload-field
             label(for='topic-tag') Topic Tag
@@ -103,6 +107,7 @@ block content
         if quotePostId
             input#quote-post-id(type='hidden' name='quotePostId' value=quotePostId)
 
+        p#form-error(role='alert' hidden)
         input(type='hidden' name='replyToId' value=replyToId)
         p#publish-uncertainty(role='alert')
         input.threads-button(type='submit' id='submit' value='Post')
@@ -127,3 +132,4 @@ block content
 block scripts
     script(src='/scripts/form.js' type='text/javascript')
     script(src='/scripts/upload.js' type='text/javascript')
+    script(src='/scripts/reply-approvals.js' type='text/javascript')
