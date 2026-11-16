@@ -93,6 +93,14 @@ async function startApp(t, post, owner = '456', probe = {}) {
                     return {
                         get: async (url, config) => {
                             const parsed = new URL(url);
+                            if (
+                                parsed.searchParams.get('fields') ===
+                                'location_id'
+                            ) {
+                                reads.push(parsed);
+                                assert.ok(config.httpsAgent);
+                                return { data: {} };
+                            }
                             const stage =
                                 parsed.pathname === '/debug_token'
                                     ? 'token'
@@ -514,12 +522,13 @@ test('Insights visibility requires verified ownership independently of deletion 
         );
         assert.equal(
             reads.length,
-            scenario.expectedReads ??
-                (scenario.probe?.failToken ||
-                scenario.probe?.tokenUserID ||
-                scenario.probe?.tokenValid === false
-                    ? 2
-                    : 4)
+            1 +
+                (scenario.expectedReads ??
+                    (scenario.probe?.failToken ||
+                    scenario.probe?.tokenUserID ||
+                    scenario.probe?.tokenValid === false
+                        ? 2
+                        : 4))
         );
         const probeFailed =
             scenario.probe?.failOwner ||

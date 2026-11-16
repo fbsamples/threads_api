@@ -127,9 +127,15 @@ test('Post Details rejects excess requests before authentication and API work', 
             /Too many post detail requests\. Wait a minute and try again\./
         );
         assert.ok(Number(blocked.headers.get('retry-after')) > 0);
+        assert.doesNotMatch(
+            blocked.text,
+            /action="\/repost"|quotePostId=|\/undefined/
+        );
         assert.deepEqual({ reads, authChecks }, before);
         assert.equal(authChecks, 60);
-        assert.equal(reads, signedIn ? 181 : 0);
+        // Each signed-in request loads the post, location, and two ownership records.
+        // The session's token binding is verified once.
+        assert.equal(reads, signedIn ? 241 : 0);
         assert.equal(
             (await request('/upload')).status,
             signedIn ? 200 : 302,

@@ -47,6 +47,7 @@ const FIELD__LATITUDE = 'latitude';
 const FIELD__LIKES = 'likes';
 const FIELD__LONGITUDE = 'longitude';
 const FIELD__LINK_ATTACHMENT_URL = 'link_attachment_url';
+const FIELD__LOCATION_ID = 'location_id';
 const FIELD__TOPIC_TAG = 'topic_tag';
 const FIELD__MEDIA_TYPE = 'media_type';
 const FIELD__MEDIA_URL = 'media_url';
@@ -1301,6 +1302,21 @@ app.get(
                 is_ghost_post,
             };
             postLoaded = true;
+            if (/^\d+$/.test(threadId)) {
+                try {
+                    const locationUrl = buildGraphAPIURL(
+                        threadId,
+                        { [PARAMS__FIELDS]: FIELD__LOCATION_ID },
+                        req.session.access_token
+                    );
+                    const locationResponse = await axios.get(locationUrl, {
+                        httpsAgent: agent,
+                    });
+                    data.location_id = locationResponse.data?.location_id;
+                } catch {
+                    data.location_id = undefined;
+                }
+            }
         } catch (e) {
             error = e?.response?.data?.error?.message ?? e.message;
             console.error(error);
