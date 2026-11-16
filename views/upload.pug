@@ -50,6 +50,11 @@ block content
             label(for='topic-tag') Topic Tag
             input#topic-tag(type='text' name='topicTag' value='' maxlength='50')
 
+        div.location-media-control.upload-field
+            label(for='location-id') Location ID
+            input#location-id(type='text' name='locationId' value=locationId inputmode='numeric' pattern='[1-9][0-9]*')
+            a(href='/locationSearch' target='_blank' rel='noopener') Search Locations
+
         div.link-attachment-media-control.upload-field
             label(for='link-attachment') Link Attachment
             input#link-attachment(type='text' name='linkAttachment' value='')

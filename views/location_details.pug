@@ -1,0 +1,50 @@
+extends layout_with_account
+
+block content
+    form(action='/locationSearch' method='GET')
+        label(for='location-query') Location Name
+        input#location-query(type='text' name='q' value=q placeholder='Menlo Park' required)
+        input(type='submit' value='Search Locations')
+    p Apps without approved location access can search only for Menlo Park.
+
+    if locations
+        if locations.length
+            table
+                thead
+                    tr
+                        th Location ID
+                        th Name
+                        th Address
+                        th City
+                        th Action
+                tbody
+                    each result in locations
+                        tr
+                            td=result.id
+                            td
+                                a(href=`/locationSearch?locationId=${encodeURIComponent(result.id)}&q=${encodeURIComponent(q)}`)=result.name || result.id
+                            td=result.address
+                            td=result.city
+                            td
+                                a(href=`/upload?locationId=${encodeURIComponent(result.id)}`) Use In Post
+        else
+            p No locations found.
+
+    h3 Load a Location ID
+    form(action='/locationSearch' method='GET')
+        label(for='location-id') Location ID
+        input#location-id(type='text' name='locationId' value=locationId inputmode='numeric' placeholder='Enter a location ID…')
+        input(type='submit' value='Load Location')
+
+    if location
+        table
+            thead
+                tr
+                    th Field
+                    th Value
+            tbody
+                each field in [['ID', 'id'], ['Name', 'name'], ['Address', 'address'], ['City', 'city'], ['Country', 'country'], ['Latitude', 'latitude'], ['Longitude', 'longitude'], ['Postal Code', 'postal_code']]
+                    tr
+                        td=field[0]
+                        td=location[field[1]]
+        a(href=`/upload?locationId=${encodeURIComponent(locationId)}`) Use In Post

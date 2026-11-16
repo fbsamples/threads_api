@@ -264,7 +264,7 @@ test('reads, paging, carousel creation, and publishing use only the session ID',
                         `/${userId}/threads_publish`,
                     ].includes(u.pathname)
                 );
-                return { data: { id: '123' } };
+                return { status: 200, data: { id: '123' } };
             },
         },
         userId

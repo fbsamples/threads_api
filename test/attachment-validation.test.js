@@ -98,8 +98,9 @@ async function checkError(response, status, message) {
     assert.deepEqual(await response.json(), { error: true, message });
 }
 
-test('upload rejects incompatible attachments before creating any containers', async (t) => {
+test('upload validates attachments and applies location tags only to parent containers', async (t) => {
     const calls = [];
+    const locationID = '9007199254740993123';
     const { request } = await startApp(t, {
         post: async (url) => {
             calls.push(new URL(url));
@@ -114,7 +115,7 @@ test('upload rejects incompatible attachments before creating any containers', a
     const link = { linkAttachment: 'https://example.invalid/' };
     for (const [values, message] of [
         [
-            { ...media, ...link },
+            { ...media, ...link, locationId: '0' },
             'Check the post options and attachments, then try again.',
         ],
         [
@@ -163,6 +164,7 @@ test('upload rejects incompatible attachments before creating any containers', a
         );
     }
     assert.equal(calls.length, 5);
+    assert.equal(calls[0].searchParams.has('location_id'), false);
     for (const index of [0, 1, 3, 4]) {
         assert.equal(calls[index].searchParams.has('link_attachment'), false);
     }
@@ -202,7 +204,10 @@ test('upload rejects incompatible attachments before creating any containers', a
         const start = calls.length;
         const response = await request(
             '/upload',
-            uploadForm(mediaSet(count, mode))
+            uploadForm({
+                ...mediaSet(count, mode),
+                ...(mode === 'mixed' && { locationId: locationID }),
+            })
         );
         assert.equal(response.status, 200);
         await response.json();
@@ -211,6 +216,7 @@ test('upload rejects incompatible attachments before creating any containers', a
         const fields = mediaSet(count, mode);
         for (const [index, child] of batch.slice(0, -1).entries()) {
             assert.equal(child.searchParams.get('is_carousel_item'), 'true');
+            assert.equal(child.searchParams.has('location_id'), false);
             assert.equal(
                 child.searchParams.get('media_type'),
                 fields.attachmentType[index].toUpperCase()
@@ -221,6 +227,10 @@ test('upload rejects incompatible attachments before creating any containers', a
             );
         }
         assert.equal(batch.at(-1).searchParams.get('media_type'), 'CAROUSEL');
+        assert.equal(
+            batch.at(-1).searchParams.get('location_id'),
+            mode === 'mixed' ? locationID : null
+        );
         assert.equal(
             batch.at(-1).searchParams.get('children').split(',').length,
             count
@@ -239,6 +249,221 @@ test('upload rejects incompatible attachments before creating any containers', a
             'No child or parent container request is made.'
         );
     }
+    const taggedCalls = [];
+    const statusReads = [];
+    let failure;
+    let statusReply;
+    const { logs, request: taggedRequest } = await startApp(t, {
+        get: async (url) => {
+            statusReads.push(new URL(url));
+            if (statusReply) return { data: statusReply };
+            throw new Error('synthetic-status-marker');
+        },
+        post: async (url, body, config) => {
+            const target = new URL(url);
+            taggedCalls.push({ target, body, config });
+            const videoChild =
+                target.searchParams.has('is_carousel_item') &&
+                target.searchParams.get('media_type') === 'VIDEO';
+            if (
+                failure === 'reject' ||
+                (failure === 'child-reject' && videoChild)
+            )
+                throw new Error('synthetic-publishing-marker');
+            if (failure === 'missing-id') return { status: 200, data: {} };
+            if (failure === 'error-ack') {
+                return {
+                    status: 200,
+                    data: {
+                        id: '999',
+                        error: { message: 'synthetic-publishing-marker' },
+                    },
+                };
+            }
+            const id = failure === 'child-bad-id' && videoChild ? '0' : '999';
+            return { status: 200, data: { id } };
+        },
+    });
+    const beforeGhost = [statusReads.length, taggedCalls.length];
+    await checkError(
+        await taggedRequest(
+            '/upload',
+            uploadForm({ locationId: locationID, ghostPostMedia: 'true' })
+        ),
+        400,
+        'Ghost posts cannot include a location.'
+    );
+    assert.deepEqual([statusReads.length, taggedCalls.length], beforeGhost);
+    for (const [values, mediaType] of [
+        [{}, 'TEXT'],
+        [media, 'IMAGE'],
+        [
+            {
+                attachmentType: ['Video'],
+                attachmentUrl: ['https://example.invalid/video.mp4'],
+            },
+            'VIDEO',
+        ],
+        [{ autoPublishText: 'on' }, 'TEXT'],
+    ]) {
+        const before = taggedCalls.length;
+        const response = await taggedRequest(
+            '/upload',
+            uploadForm({ ...values, locationId: `  ${locationID}  ` })
+        );
+        assert.equal(response.status, 200);
+        const autoPublish = values.autoPublishText === 'on';
+        assert.deepEqual(
+            await response.json(),
+            autoPublish ? { redirectUrl: '/threads/999' } : { id: '999' }
+        );
+        assert.equal(taggedCalls.length, before + 1);
+        const { target } = taggedCalls.at(-1);
+        assert.equal(target.origin, 'https://graph.threads.com');
+        assert.equal(target.pathname, '/456/threads');
+        assert.equal(target.searchParams.get('location_id'), locationID);
+        assert.equal(target.searchParams.get('media_type'), mediaType);
+        assert.equal(
+            target.searchParams.get('auto_publish_text'),
+            autoPublish ? 'true' : null
+        );
+        if (mediaType !== 'TEXT') {
+            assert.equal(
+                target.searchParams.get(
+                    mediaType === 'IMAGE' ? 'image_url' : 'video_url'
+                ),
+                values.attachmentUrl[0]
+            );
+        }
+    }
+    assert.equal(
+        (await taggedRequest('/upload', uploadForm({ locationId: '  ' })))
+            .status,
+        200
+    );
+    assert.equal(
+        taggedCalls.at(-1).target.searchParams.has('location_id'),
+        false
+    );
+    const before = taggedCalls.length;
+    for (const value of ['0', '../me', ['123', '456']]) {
+        await checkError(
+            await taggedRequest('/upload', uploadForm({ locationId: value })),
+            400,
+            'Enter a numeric location ID.'
+        );
+        assert.equal(taggedCalls.length, before);
+    }
+
+    const published = await taggedRequest(
+        '/publish',
+        uploadForm({ containerId: '999' })
+    );
+    assert.equal(published.status, 200);
+    assert.deepEqual(await published.json(), { id: '999' });
+    assert.equal(taggedCalls.length, before + 1);
+    const { target: publishTarget, body, config } = taggedCalls.at(-1);
+    assert.equal(Object.prototype.toString.call(body), '[object Object]');
+    assert.deepEqual(Object.keys(body), []);
+    assert.ok(config?.httpsAgent instanceof https.Agent);
+    assert.equal(config.httpsAgent, taggedCalls[0].config.httpsAgent);
+    assert.equal(publishTarget.pathname, '/456/threads_publish');
+    assert.equal(publishTarget.searchParams.get('creation_id'), '999');
+    assert.equal(publishTarget.searchParams.has('location_id'), false);
+
+    const unconfirmed =
+        'Publishing was not confirmed. Check Threads before trying again.';
+    for (const mode of ['child-reject', 'child-bad-id']) {
+        failure = mode;
+        const before = taggedCalls.length;
+        await checkError(
+            await taggedRequest(
+                '/upload',
+                uploadForm({ ...mediaSet(2, 'mixed'), locationId: locationID })
+            ),
+            502,
+            'Unable to create the carousel. Try again.'
+        );
+        const children = taggedCalls.slice(before);
+        assert.equal(children.length, 2);
+        for (const { target } of children) {
+            assert.equal(target.pathname, '/456/threads');
+            assert.equal(target.searchParams.get('is_carousel_item'), 'true');
+        }
+        assert.equal(statusReads.length, 0);
+    }
+    for (const mode of ['reject', 'missing-id']) {
+        failure = mode;
+        const before = taggedCalls.length;
+        await checkError(
+            await taggedRequest(
+                '/upload',
+                uploadForm({ locationId: locationID, autoPublishText: 'on' })
+            ),
+            502,
+            unconfirmed
+        );
+        assert.equal(taggedCalls.length, before + 1);
+        const { target } = taggedCalls.at(-1);
+        assert.equal(target.pathname, '/456/threads');
+        assert.equal(target.searchParams.get('location_id'), locationID);
+        assert.equal(target.searchParams.get('auto_publish_text'), 'true');
+        assert.equal(statusReads.length, 0);
+    }
+    for (const mode of ['reject', 'missing-id', 'error-ack']) {
+        failure = mode;
+        const before = taggedCalls.length;
+        await checkError(
+            await taggedRequest('/publish', uploadForm({ containerId: '999' })),
+            502,
+            unconfirmed
+        );
+        assert.equal(taggedCalls.length, before + 1);
+        const last = taggedCalls.at(-1);
+        assert.equal(last.target.pathname, '/456/threads_publish');
+        assert.equal(last.target.searchParams.get('creation_id'), '999');
+        assert.deepEqual(Object.keys(last.body), []);
+        assert.equal(last.config.httpsAgent, taggedCalls[0].config.httpsAgent);
+        assert.equal(statusReads.length, 0);
+    }
+
+    const beforeStatus = taggedCalls.length;
+    const statusFailure =
+        'Unable to check the post status. Refresh this page to try again.';
+    await checkError(
+        await taggedRequest('/container/status/999'),
+        502,
+        statusFailure
+    );
+    for (const status of ['FINISHED', 'ERROR']) {
+        statusReply = {
+            status,
+            error_message: 'synthetic-status-marker',
+            id: '999',
+        };
+        const response = await taggedRequest('/container/status/999');
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { status });
+    }
+    statusReply = { status: 'synthetic-status-marker' };
+    await checkError(
+        await taggedRequest('/container/status/999'),
+        502,
+        statusFailure
+    );
+    assert.equal(statusReads.length, 4);
+    await checkError(
+        await taggedRequest('/container/status/not-an-id'),
+        400,
+        'Enter a numeric container ID.'
+    );
+    assert.equal(taggedCalls.length, beforeStatus);
+    assert.equal(statusReads.length, 4);
+    for (const target of statusReads) {
+        assert.equal(target.pathname, '/999');
+        assert.equal(target.searchParams.get('fields'), 'status');
+    }
+    assert.deepEqual(logs, []);
 });
 
 test('browser rejects incompatible media attachments before submitting', () => {
