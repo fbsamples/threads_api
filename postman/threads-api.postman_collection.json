@@ -459,7 +459,7 @@
 										{
 											"key": "poll_attachment",
 											"value": "{\"option_a\":\"first\",\"option_b\":\"second\",\"option_c\":\"third\",\"option_d\":\"fourth\"}",
-											"description": "Attach a poll to your post (only available for text posts, and not compatible with link attachments).",
+											"description": "Attach a poll to a text-only post without a link attachment.",
 											"disabled": true
 										},
 										{
@@ -559,7 +559,7 @@
 												{
 													"key": "poll_attachment",
 													"value": "{\"option_a\":\"first\",\"option_b\":\"second\",\"option_c\":\"third\",\"option_d\":\"fourth\"}",
-													"description": "Attach a poll to your post (only available for text posts, and not compatible with link attachments).",
+													"description": "Attach a poll to a text-only post without a link attachment.",
 													"disabled": true
 												},
 												{

@@ -31,13 +31,31 @@ function isPollInputValid(data) {
     const pollAttached =
         pollOptionA || pollOptionB || pollOptionC || pollOptionD;
 
-    if (pollAttached && (!pollOptionA || !pollOptionB)) {
+    if (!pollAttached) return true;
+
+    const [optionA, optionB, optionC, optionD] = [
+        pollOptionA,
+        pollOptionB,
+        pollOptionC,
+        pollOptionD,
+    ].map((option) => (typeof option === 'string' ? option.trim() : ''));
+    if (!optionA || !optionB) {
         alert('Options A and B are required for polls.');
         return false;
     }
 
-    if (pollOptionD && !pollOptionC) {
+    if (optionD && !optionC) {
         alert('Option D cannot be used without option C.');
+        return false;
+    }
+
+    const encoder = new TextEncoder();
+    if (
+        [optionA, optionB, optionC, optionD].some(
+            (option) => encoder.encode(option).length > 25
+        )
+    ) {
+        alert('Each poll option must fit within 25 UTF-8 bytes.');
         return false;
     }
 

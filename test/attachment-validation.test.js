@@ -112,20 +112,41 @@ test('upload rejects incompatible attachments before creating any containers', a
     };
     const poll = { pollOptionA: 'A', pollOptionB: 'B' };
     const link = { linkAttachment: 'https://example.invalid/' };
-    for (const values of [
-        { ...media, ...link },
-        { ...media, ...poll },
-        { ...media, autoPublishText: 'on' },
-        { ...poll, ...link },
-        { pollOptionA: 'A' },
-        { ...poll, pollOptionD: 'D' },
-        { ...media, attachmentUrl: [' '] },
-        { attachmentType: 'Image', attachmentUrl: media.attachmentUrl },
+    for (const [values, message] of [
+        [
+            { ...media, ...link },
+            'Check the post options and attachments, then try again.',
+        ],
+        [
+            { ...media, ...poll },
+            'Check the post options and attachments, then try again.',
+        ],
+        [
+            { ...media, autoPublishText: 'on' },
+            'Check the post options and attachments, then try again.',
+        ],
+        [
+            { ...poll, ...link },
+            'Check the post options and attachments, then try again.',
+        ],
+        [{ pollOptionA: 'A' }, 'Enter poll options A and B.'],
+        [
+            { ...poll, pollOptionD: 'D' },
+            'Enter poll option C before adding option D.',
+        ],
+        [
+            { ...media, attachmentUrl: [' '] },
+            'Check the post options and attachments, then try again.',
+        ],
+        [
+            { attachmentType: 'Image', attachmentUrl: media.attachmentUrl },
+            'Check the post options and attachments, then try again.',
+        ],
     ]) {
         await checkError(
             await request('/upload', uploadForm(values)),
             400,
-            'Check the post options and attachments, then try again.'
+            message
         );
     }
     assert.equal(calls.length, 0);
@@ -228,6 +249,7 @@ test('browser rejects incompatible media attachments before submitting', () => {
     const warnings = [];
     const validate = vm.runInNewContext(source + '\nisFormDataValid;', {
         document: { addEventListener() {} },
+        TextEncoder,
         alert: (message) => warnings.push(message),
     });
     for (const fields of [
