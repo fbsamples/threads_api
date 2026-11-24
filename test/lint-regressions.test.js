@@ -38,7 +38,13 @@ test('publishing and reply handlers keep response intermediates out of global st
                     }),
                     post: async (url, body) => {
                         writes.push({ url: new URL(url), body });
-                        return { status: 200, data: { id: '789' } };
+                        return {
+                            status: 200,
+                            data:
+                                new URL(url).pathname === '/123/manage_reply'
+                                    ? { success: true }
+                                    : { id: '789' },
+                        };
                     },
                     delete: () => assert.fail('Unexpected API deletion.'),
                 };
@@ -113,9 +119,12 @@ test('reply network failures show the existing alert and finish loading without 
     let submit;
     let started = 0;
     let ended = 0;
+    let requests = 0;
     const alerts = [];
     const logs = [];
+    const button = { disabled: false };
     const form = {
+        querySelector: () => button,
         addEventListener: (_event, handler) => {
             submit = handler;
         },
@@ -127,6 +136,12 @@ test('reply network failures show the existing alert and finish loading without 
             'utf8'
         ),
         {
+            URL,
+            window: {
+                location: new URL(
+                    'https://example.invalid/threads/456/replies'
+                ),
+            },
             document: {
                 addEventListener: (_event, handler) => {
                     ready = handler;
@@ -136,6 +151,7 @@ test('reply network failures show the existing alert and finish loading without 
             },
             FormData: function () {},
             fetch: async () => {
+                requests++;
                 throw new Error('Synthetic network failure.');
             },
             console: { error: (message) => logs.push(message) },
@@ -147,8 +163,10 @@ test('reply network failures show the existing alert and finish loading without 
     );
     await ready();
     await submit({ preventDefault() {}, target: form });
-    assert.deepEqual(alerts, ['error while hiding reply']);
-    assert.deepEqual(logs, ['There was an error while hiding the reply.']);
+    assert.deepEqual(alerts, ['Unable to update the reply. Try again.']);
+    assert.deepEqual(logs, []);
+    assert.equal(requests, 1);
+    assert.equal(button.disabled, false);
     assert.equal(started, 1);
     assert.equal(ended, 1);
 });
