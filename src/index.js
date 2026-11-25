@@ -1644,6 +1644,33 @@ app.get(
     }
 );
 
+function splitMentionText(text) {
+    if (typeof text !== 'string') return [{ text }];
+
+    const chunks = [];
+    let cursor = 0;
+    for (const token of text.matchAll(/\S+/g)) {
+        const mention = token[0].match(
+            /^(?<prefix>[("'[{“‘]*)(?<handle>@[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)(?<suffix>[.,!?;:)\]}'"”’]*)$/
+        );
+        if (!mention) continue;
+        const { prefix, handle, suffix } = mention.groups;
+        if (suffix.includes('..')) continue;
+
+        const start = token.index + prefix.length;
+        if (start > cursor) chunks.push({ text: text.slice(cursor, start) });
+        chunks.push({
+            text: handle,
+            profileURL: `https://www.threads.com/@${encodeURIComponent(
+                handle.slice(1)
+            )}`,
+        });
+        cursor = start + handle.length;
+    }
+    if (cursor < text.length) chunks.push({ text: text.slice(cursor) });
+    return chunks.length ? chunks : [{ text }];
+}
+
 app.get('/mentions', loggedInUserChecker, async (req, res) => {
     const { before, after, limit } = req.query;
     const params = {
@@ -1701,6 +1728,7 @@ app.get('/mentions', loggedInUserChecker, async (req, res) => {
         title: 'Mentions',
         threads,
         paging,
+        splitMentionText,
     });
 });
 

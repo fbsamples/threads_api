@@ -23,7 +23,13 @@ block content
                         else
                             =formatPostTimestamp(thread.timestamp)
                     td.thread-type=thread.media_type
-                    td.thread-text=thread.text
+                    td.thread-text(style='white-space: pre-wrap')
+                        each chunk in splitMentionText(thread.text)
+                            if chunk.profileURL
+                                a(href=chunk.profileURL target='_blank' rel='noopener noreferrer')
+                                    strong=chunk.text
+                            else
+                                =chunk.text
                     td.thread-permalink
                         a(href=thread.permalink target='_blank') View on Threads
                     td.thread-media-url
