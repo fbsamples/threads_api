@@ -1749,7 +1749,7 @@ app.get(
         }
 
         res.render('thread_insights', {
-            title: 'Thread Insights',
+            title: 'Media Insights',
             threadId,
             metrics,
             since,

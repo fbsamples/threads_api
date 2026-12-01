@@ -68,6 +68,7 @@ test('post location IDs link to location details while poll and ghost fields kee
     const request = await startApp(t, async (url, options) => {
         const apiUrl = new URL(url);
         calls.push(apiUrl);
+        if (apiUrl.pathname === '/123/insights') return { data: { data: [] } };
         if (apiUrl.pathname === '/debug_token') {
             assert.equal(options.maxRedirects, 0);
             return { data: { data: { is_valid: true, user_id: '456' } } };
@@ -117,6 +118,10 @@ test('post location IDs link to location details while poll and ghost fields kee
         await request('/locationSearch?locationId=345')
     ).text();
     assert.match(linked, /Example Location/);
+    assert.match(
+        await (await request('/threads/123/insights')).text(),
+        /<h1>Media Insights<\/h1>/
+    );
     for (const value of [
         undefined,
         '',
