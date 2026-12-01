@@ -131,7 +131,7 @@ test('OAuth keeps the exact app-scoped ID through token exchange and rejects amb
                 assert.equal(new URL(url).pathname, '/oauth/access_token');
                 return {
                     data: transform(
-                        `{"access_token":"synthetic-short-token","user_id":${userId},"data":{"user_id":"999"},"note":"\\\"user_id\\\":123"}`,
+                        `{"access_token":"synthetic-short-token","user_id":${userId},"data":{"user_id":"999"},"note":"\\"user_id\\":123"}`,
                         options
                     ),
                 };

@@ -430,7 +430,7 @@ test('delete limits block API work and keep independent client IP budgets', asyn
         /Error: Too many delete requests\. Wait a minute and try again\./
     );
     assert.match(blockedHtml, /href="\/threads">Back to Your Posts<\/a>/);
-    assert.doesNotMatch(blockedHtml, /\.\!|action="\/repost"|quotePostId=/);
+    assert.doesNotMatch(blockedHtml, /\.!|action="\/repost"|quotePostId=/);
     assert.equal(reads, readCount);
     assert.equal(deletes, 10);
 
@@ -486,7 +486,7 @@ test('the shared error banner preserves message punctuation and escapes text', (
         });
         const escaped = message.replaceAll('<', '&lt;').replaceAll('>', '&gt;');
         assert.ok(html.includes(`Error: ${escaped}`));
-        assert.doesNotMatch(html, /Error Occured|\.\!|<script>Example error/);
+        assert.doesNotMatch(html, /Error Occured|\.!|<script>Example error/);
         assert.match(html, /href="\/threads">Back to Your Posts<\/a>/);
         assert.doesNotMatch(html, /action="\/repost"|quotePostId=|\/undefined/);
     }
@@ -519,7 +519,7 @@ test('the renamed error page preserves post and deletion failure statuses', asyn
     assert.match(invalidHtml, /href="\/threads">Back to Your Posts<\/a>/);
     assert.doesNotMatch(
         invalidHtml,
-        /Error Occured|\.\!|action="\/repost"|quotePostId=/
+        /Error Occured|\.!|action="\/repost"|quotePostId=/
     );
     const forbidden = await deleteRequest(request, 'synthetic-invalid-token');
     assert.equal(forbidden.status, 403);
@@ -537,6 +537,6 @@ test('the renamed error page preserves post and deletion failure statuses', asyn
         failedHtml,
         /Error: &lt;script&gt;Example failure&lt;\/script&gt;\./
     );
-    assert.doesNotMatch(failedHtml, /<script>Example failure|\.\!/);
+    assert.doesNotMatch(failedHtml, /<script>Example failure|\.!/);
     assert.match(failedHtml, /href="\/threads">Back to Your Posts<\/a>/);
 });

@@ -36,7 +36,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     alert('An error occurred while hiding/unhiding the reply.');
                 }
             } catch (e) {
-                console.error('There was an error:', error);
+                console.error('There was an error while hiding the reply.');
                 alert('error while hiding reply');
             } finally {
                 onAsyncRequestEnded();

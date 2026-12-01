@@ -228,7 +228,7 @@ app.use(function protectAgainstCsrf(req, res, next) {
 });
 
 const JSON_TOKEN_PATTERN =
-    /"(?:[^"\\]|\\.)*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}\[\]:,]/g;
+    /"(?:[^"\\]|\\.)*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}[\]:,]/g;
 
 function parseUserIdResponse(text) {
     const stack = [];
@@ -909,9 +909,9 @@ app.post(
         }
 
         if (text.includes(spoilerMarker)) {
-            parsedInput = textParser.extractSpoilerInfo(text);
-            processedText = parsedInput.text;
-            textEntites = parsedInput.textEntities;
+            const parsedInput = textParser.extractSpoilerInfo(text);
+            const processedText = parsedInput.text;
+            const textEntites = parsedInput.textEntities;
             params[PARAMS__TEXT] = processedText;
             params[PARAMS_TEXT_ENTITES] = JSON.stringify(textEntites);
         } else {
@@ -1581,27 +1581,49 @@ app.get('/threads/:threadId/conversation', loggedInUserChecker, (req, res) => {
 app.post('/manage_reply/:replyId', upload.array(), async (req, res) => {
     const { replyId } = req.params;
     const { hide } = req.query;
+    if (
+        typeof replyId !== 'string' ||
+        !/^[1-9]\d*$/.test(replyId) ||
+        replyId.trim() !== replyId
+    ) {
+        return res.status(400).json({
+            error: true,
+            message: 'The reply ID is invalid.',
+        });
+    }
 
     const params = {};
     if (hide) {
         params[PARAMS__HIDE] = hide === 'true';
     }
 
-    const hideReplyUrl = buildGraphAPIURL(
-        `${replyId}/manage_reply`,
-        {},
-        req.session.access_token
-    );
-
     try {
-        response = await axios.post(hideReplyUrl, params, {
+        const hideReplyUrl = new URL(
+            buildGraphAPIURL(`${replyId}/manage_reply`, {}, null)
+        );
+        if (
+            hideReplyUrl.origin !== 'https://graph.threads.com' ||
+            hideReplyUrl.username ||
+            hideReplyUrl.password ||
+            hideReplyUrl.hash
+        ) {
+            throw new Error('Invalid reply request URL.');
+        }
+        if (req.session.access_token) {
+            hideReplyUrl.searchParams.append(
+                PARAMS__ACCESS_TOKEN,
+                req.session.access_token
+            );
+        }
+        await axios.post(hideReplyUrl.toString(), params, {
             httpsAgent: agent,
+            maxRedirects: 0,
         });
-    } catch (e) {
-        console.error(e?.message);
-        return res.status(e?.response?.status ?? 500).json({
+    } catch {
+        console.error('Unable to update the reply.');
+        return res.status(502).json({
             error: true,
-            message: `Error while hiding reply: ${e}`,
+            message: 'Unable to update the reply. Try again.',
         });
     }
 
@@ -2389,11 +2411,11 @@ function addAttachmentFields(target, attachmentType, url, altText) {
     if (attachmentType === 'Image') {
         target.media_type = MEDIA_TYPE__IMAGE;
         target.image_url = url;
-        target.alt_text = altText;
+        target[PARAMS__ALT_TEXT] = altText;
     } else if (attachmentType === 'Video') {
         target.media_type = MEDIA_TYPE__VIDEO;
         target.video_url = url;
-        target.alt_text = altText;
+        target[PARAMS__ALT_TEXT] = altText;
     }
 }
 

@@ -24,9 +24,22 @@ const csrfFailure = {
         'The request could not be verified. Reload the page and try again.',
 };
 
-async function startApp(t, { api = {}, signedIn = false, onApp } = {}) {
+async function startApp(
+    t,
+    { api = {}, signedIn = false, onApp, graphBase } = {}
+) {
     let parsedForms = 0;
-    const app = vm.runInNewContext(fs.readFileSync(entry, 'utf8') + '\napp;', {
+    const logs = [];
+    let source = fs.readFileSync(entry, 'utf8');
+    if (graphBase) {
+        const declaration = /const GRAPH_API_BASE_URL =[\s\S]*?;/;
+        assert.match(source, declaration);
+        source = source.replace(
+            declaration,
+            `const GRAPH_API_BASE_URL = ${JSON.stringify(graphBase)};`
+        );
+    }
+    const app = vm.runInNewContext(source + '\napp;', {
         __dirname: path.dirname(entry),
         process: {
             env: {
@@ -37,7 +50,7 @@ async function startApp(t, { api = {}, signedIn = false, onApp } = {}) {
                 }),
             },
         },
-        console: { log() {}, error() {}, warn() {} },
+        console: { log() {}, error: (...args) => logs.push(args), warn() {} },
         require(name) {
             if (name === 'axios') return api;
             if (name === 'dotenv') return { config() {} };
@@ -65,6 +78,7 @@ async function startApp(t, { api = {}, signedIn = false, onApp } = {}) {
     t.after(() => new Promise((resolve) => server.close(resolve)));
     const base = `http://127.0.0.1:${server.address().port}`;
     return {
+        logs,
         parsedForms: () => parsedForms,
         client() {
             let cookie;
@@ -109,11 +123,41 @@ function post(request, route, body, headerToken) {
 
 test('mutation routes reject invalid session tokens before form parsing or API calls', async (t) => {
     const calls = [];
+    let redirectReply = false;
     const app = await startApp(t, {
         signedIn: true,
         api: {
-            post: async (url) => {
-                calls.push(new URL(url));
+            post: async (url, body, config) => {
+                const requestURL = new URL(url);
+                calls.push(requestURL);
+                if (requestURL.pathname === '/123/manage_reply') {
+                    assert.equal(
+                        requestURL.origin,
+                        'https://graph.threads.com'
+                    );
+                    assert.equal(
+                        requestURL.searchParams.get('access_token'),
+                        'synthetic-access-token'
+                    );
+                    assert.deepEqual({ ...body }, { hide: true });
+                    assert.ok(config.httpsAgent);
+                    assert.equal(config.maxRedirects, 0);
+                    if (redirectReply) {
+                        throw {
+                            message: 'synthetic-secret',
+                            config: {
+                                url: 'https://example.invalid/synthetic-secret',
+                            },
+                            response: {
+                                status: 302,
+                                headers: {
+                                    location:
+                                        'https://example.invalid/synthetic-secret',
+                                },
+                            },
+                        };
+                    }
+                }
                 return { data: { id: '123', success: true } };
             },
         },
@@ -189,6 +233,67 @@ test('mutation routes reject invalid session tokens before form parsing or API c
                 !url.toString().includes(token)
         )
     );
+    const before = calls.length;
+    for (const id of [
+        '0',
+        'https://example.invalid/',
+        '../123',
+        '123/456',
+        '123:456',
+        '123\n',
+    ]) {
+        const response = await post(
+            request,
+            `/manage_reply/${encodeURIComponent(id)}?hide=true`,
+            new FormData(),
+            token
+        );
+        assert.equal(response.status, 400);
+        assert.deepEqual(await response.json(), {
+            error: true,
+            message: 'The reply ID is invalid.',
+        });
+        assert.equal(calls.length, before);
+    }
+    redirectReply = true;
+    const redirected = await post(
+        request,
+        '/manage_reply/123?hide=true',
+        new FormData(),
+        token
+    );
+    assert.equal(redirected.status, 502);
+    assert.deepEqual(await redirected.json(), {
+        error: true,
+        message: 'Unable to update the reply. Try again.',
+    });
+    assert.equal(calls.length, before + 1);
+    assert.deepEqual(app.logs, [['Unable to update the reply.']]);
+    let foreignCalls = 0;
+    const foreign = await startApp(t, {
+        signedIn: true,
+        graphBase: 'https://example.invalid/',
+        api: {
+            post: () => {
+                foreignCalls++;
+                throw new Error('Synthetic foreign request.');
+            },
+        },
+    });
+    const foreignRequest = foreign.client();
+    const foreignCsrfToken = await csrfFromPage(foreignRequest);
+    const rejected = await post(
+        foreignRequest,
+        '/manage_reply/123?hide=true',
+        new FormData(),
+        foreignCsrfToken
+    );
+    assert.equal(rejected.status, 502);
+    assert.deepEqual(await rejected.json(), {
+        error: true,
+        message: 'Unable to update the reply. Try again.',
+    });
+    assert.equal(foreignCalls, 0);
 });
 
 test('logout is a protected native POST and invalidates the old session token', async (t) => {

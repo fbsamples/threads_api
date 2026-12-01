@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node ./src/index.js",
     "test": "node --test",
+    "lint": "eslint --max-warnings 0 .eslintrc.cjs src public/scripts test && if [ -d test-support ]; then eslint --max-warnings 0 --ext .cjs test-support; fi",
     "format:check": "prettier --check .",
     "format:write": "prettier --write ."
   },
