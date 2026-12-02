@@ -853,14 +853,9 @@ app.post(
                         !attachmentUrl[i].trim()
                 ));
 
-        const invalidPollOptions =
-            (pollAttached &&
-                (!pollOptionA ||
-                    !pollOptionB ||
-                    (pollOptionD && !pollOptionC))) ||
-            pollOptions.some(
-                (option) => option !== undefined && typeof option !== 'string'
-            );
+        const invalidPollOptionTypes = pollOptions.some(
+            (option) => option !== undefined && typeof option !== 'string'
+        );
 
         const incompatibleAttachments =
             (pollAttached && linkAttachment) ||
@@ -870,13 +865,38 @@ app.post(
         if (
             invalidInputTypes ||
             invalidMediaAttachments ||
-            invalidPollOptions ||
+            invalidPollOptionTypes ||
             incompatibleAttachments
         ) {
             return res.status(400).json({
                 error: true,
                 message:
                     'Check the post options and attachments, then try again.',
+            });
+        }
+
+        const trimmedPollOptions = pollOptions.map((option) => option?.trim());
+        const [optionA, optionB, optionC, optionD] = trimmedPollOptions;
+        const missingRequiredOptions = !optionA || !optionB;
+        const missingOptionC =
+            (pollOptionD && !pollOptionC) || (optionD && !optionC);
+        if (pollAttached && (missingRequiredOptions || missingOptionC)) {
+            return res.status(400).json({
+                error: true,
+                message: missingRequiredOptions
+                    ? 'Enter poll options A and B.'
+                    : 'Enter poll option C before adding option D.',
+            });
+        }
+
+        if (
+            trimmedPollOptions.some(
+                (option) => option && Buffer.byteLength(option, 'utf8') > 25
+            )
+        ) {
+            return res.status(400).json({
+                error: true,
+                message: 'Each poll option must fit within 25 UTF-8 bytes.',
             });
         }
 
@@ -914,12 +934,12 @@ app.post(
             params[PARAMS_IS_GHOST_POST] = true;
         }
 
-        if (pollOptionA && pollOptionB) {
+        if (optionA && optionB) {
             const pollAttachment = JSON.stringify({
-                option_a: pollOptionA,
-                option_b: pollOptionB,
-                option_c: pollOptionC,
-                option_d: pollOptionD,
+                option_a: optionA,
+                option_b: optionB,
+                option_c: optionC || undefined,
+                option_d: optionD || undefined,
             });
             params[PARAMS__POLL_ATTACHMENT] = pollAttachment;
         }
