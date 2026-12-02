@@ -69,9 +69,20 @@ Note: If you are using devcontainers, ensure that containers are enabled and sup
     - Once the Sample App starts running, go to https://threads-sample.meta:8000 to test the workflow.
     - If you are using a different domain or port then replace those values accordingly.
 
-## Tests
+## Checks
 
-Run `npm test` to check search modes, filters, and pagination with mocked API responses. These tests do not call the Threads API.
+Run lint, formatting, and tests before opening a pull request:
+
+```sh
+npm install --ignore-scripts --no-audit --no-fund --package-lock=false
+npm run lint
+npm run format:check
+npm test
+```
+
+Tests use mocked API responses. They do not call the Threads API.
+
+GitHub Actions runs these checks for pull requests. It also runs them for pushes to `main`. Both Node.js 24 and 26 are covered.
 
 ## License
 

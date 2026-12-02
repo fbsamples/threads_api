@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+/* exported processFormAsync */
+
 let loadingOverlay;
 
 document.addEventListener('DOMContentLoaded', () => {

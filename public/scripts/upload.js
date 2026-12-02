@@ -109,7 +109,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         const mediaTypeSelectElem = div.querySelector('select');
-        mediaTypeSelectElem.addEventListener('change', async (e) => {
+        mediaTypeSelectElem.addEventListener('change', async () => {
             await updateMediaType(
                 attachmentsList.children.length,
                 attachmentsList

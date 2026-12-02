@@ -33,7 +33,10 @@ function extractSpoilerInfo(text) {
         }
 
         // Add text before the spoiler marker to cleaned text
-        const textBeforeMarker = text.substring(searchPosition, startMarkerIndex);
+        const textBeforeMarker = text.substring(
+            searchPosition,
+            startMarkerIndex
+        );
         cleanedText += textBeforeMarker;
         currentPosition += textBeforeMarker.length;
 
@@ -48,11 +51,14 @@ function extractSpoilerInfo(text) {
         }
 
         // Extract spoiler content
-        const spoilerContent = text.substring(contentStartIndex, endMarkerIndex);
+        const spoilerContent = text.substring(
+            contentStartIndex,
+            endMarkerIndex
+        );
 
         // Record spoiler info
         textEntities.push({
-            entity_type: "SPOILER",
+            entity_type: 'SPOILER',
             offset: currentPosition.toString(),
             length: spoilerContent.length.toString(),
         });
@@ -67,6 +73,6 @@ function extractSpoilerInfo(text) {
 
     return {
         textEntities: textEntities,
-        text: cleanedText
+        text: cleanedText,
     };
 }
