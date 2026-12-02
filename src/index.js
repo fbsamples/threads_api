@@ -1615,19 +1615,20 @@ app.post('/manage_reply/:replyId', upload.array(), async (req, res) => {
                 req.session.access_token
             );
         }
-        await axios.post(hideReplyUrl.toString(), params, {
+        const response = await axios.post(hideReplyUrl.toString(), params, {
             httpsAgent: agent,
             maxRedirects: 0,
         });
+        if (response.data?.success === true && !response.data.error) {
+            return res.json({ success: true });
+        }
     } catch {
         console.error('Unable to update the reply.');
-        return res.status(502).json({
-            error: true,
-            message: 'Unable to update the reply. Try again.',
-        });
     }
-
-    return res.sendStatus(200);
+    return res.status(502).json({
+        error: true,
+        message: 'Unable to update the reply. Try again.',
+    });
 });
 
 app.get(

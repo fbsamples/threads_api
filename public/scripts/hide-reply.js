@@ -5,17 +5,25 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-document.addEventListener('DOMContentLoaded', async () => {
+document.addEventListener('DOMContentLoaded', () => {
     const hideForms = document.getElementsByClassName('hide-reply');
-    for (let i = 0; i < hideForms.length; i++) {
-        const hideForm = hideForms[i];
-        hideForm.addEventListener('submit', async (e) => {
+    for (const form of hideForms) {
+        const submitButton = form.querySelector('input[type="submit"]');
+        let busy = false;
+        form.addEventListener('submit', async (e) => {
             e.preventDefault();
-            onAsyncRequestStarting();
+            if (busy) return;
 
-            const formData = new FormData(e.target);
+            busy = true;
+            submitButton.disabled = true;
+            onAsyncRequestStarting();
             try {
-                let response = await fetch(e.target.getAttribute('action'), {
+                const action = new URL(
+                    form.getAttribute('action'),
+                    window.location.href
+                );
+                if (action.origin !== window.location.origin) return;
+                const response = await fetch(action.href, {
                     method: 'POST',
                     mode: 'same-origin',
                     headers: {
@@ -23,22 +31,22 @@ document.addEventListener('DOMContentLoaded', async () => {
                             document.querySelector('meta[name="csrf-token"]')
                                 ?.content ?? '',
                     },
-                    body: formData,
+                    body: new FormData(form),
                 });
-
-                if (response.ok) {
-                    const submitButton = e.target.querySelector(
-                        'input[type="submit"]'
-                    );
-                    submitButton.value =
-                        submitButton.value === 'Hide' ? 'Unhide' : 'Hide';
-                } else {
-                    alert('An error occurred while hiding/unhiding the reply.');
+                const result = response.ok ? await response.json() : null;
+                if (result?.success !== true || result.error) {
+                    alert('Unable to update the reply. Try again.');
+                    return;
                 }
-            } catch (e) {
-                console.error('There was an error while hiding the reply.');
-                alert('error while hiding reply');
+                const hidden = action.searchParams.get('hide') === 'true';
+                action.searchParams.set('hide', String(!hidden));
+                form.setAttribute('action', action.pathname + action.search);
+                submitButton.value = hidden ? 'Unhide' : 'Hide';
+            } catch {
+                alert('Unable to update the reply. Try again.');
             } finally {
+                busy = false;
+                submitButton.disabled = false;
                 onAsyncRequestEnded();
             }
         });
