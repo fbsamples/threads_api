@@ -24,6 +24,7 @@ const textParser = require('../public/scripts/text-parser.js');
 const spoilerMarker = '**spoiler**';
 const app = express();
 const upload = multer();
+const instagramStoryStates = new Map();
 
 const DEFAULT_THREADS_QUERY_LIMIT = 10;
 const MAX_MEDIA_ATTACHMENTS = 20;
@@ -35,6 +36,7 @@ const FIELD__APP_SCOPED_USER_ID = 'user_id';
 const FIELD__CITY = 'city';
 const FIELD__CLICKS = 'clicks';
 const FIELD__COUNTRY = 'country';
+const FIELD__CROSSRESHARE_TO_IG_STATUS = 'crossreshare_to_ig_status';
 const FIELD__EXPIRES_AT = 'expires_at';
 const FIELD__FOLLOWERS_COUNT = 'followers_count';
 const FIELD__HIDE_STATUS = 'hide_status';
@@ -100,6 +102,8 @@ const PARAMS__AUTO_PUBLISH_TEXT = 'auto_publish_text';
 const PARAMS__BEFORE = 'before';
 const PARAMS__CLIENT_ID = 'client_id';
 const PARAMS__CONFIG = 'config';
+const PARAMS__CROSSRESHARE_TO_IG = 'crossreshare_to_ig';
+const PARAMS__CROSSRESHARE_TO_IG_DARK_MODE = 'crossreshare_to_ig_dark_mode';
 const PARAMS__DELETE_CONFIG = 'delete_config';
 const PARAMS__DELETE_QUOTA_USAGE = 'delete_quota_usage';
 const PARAMS__FIELDS = 'fields';
@@ -169,6 +173,7 @@ let initial_user_id = INITIAL_USER_ID;
 const SCOPES = [
     'threads_basic',
     'threads_content_publish',
+    'threads_share_to_instagram',
     'threads_manage_insights',
     'threads_manage_replies',
     'threads_read_replies',
@@ -862,6 +867,7 @@ app.post(
             spoilerMedia,
             ghostPostMedia,
             isMadeWithAI,
+            instagramStoryMode = 'off',
         } = req.body;
 
         const pollOptions = [
@@ -981,12 +987,30 @@ app.post(
             });
         }
 
+        if (!['off', 'light', 'dark'].includes(instagramStoryMode)) {
+            return res.status(400).json({
+                error: true,
+                message: 'Choose Off, Light, or Dark for Instagram Stories.',
+            });
+        }
+        if (instagramStoryMode !== 'off' && ghostPostMedia) {
+            return res.status(400).json({
+                error: true,
+                message: 'Ghost posts cannot be shared to Instagram Stories.',
+            });
+        }
         const params = {
             [PARAMS__REPLY_CONTROL]: replyControl,
             [PARAMS__REPLY_TO_ID]: replyToId,
         };
         if (locationID) params[PARAMS__LOCATION_ID] = locationID;
         if (discloseAI) params[PARAMS__IS_MADE_WITH_AI] = true;
+        if (instagramStoryMode !== 'off') {
+            params[PARAMS__CROSSRESHARE_TO_IG] = true;
+        }
+        if (instagramStoryMode === 'dark') {
+            params[PARAMS__CROSSRESHARE_TO_IG_DARK_MODE] = true;
+        }
         if (linkAttachment) {
             params[PARAMS__LINK_ATTACHMENT] = linkAttachment;
         }
@@ -1110,6 +1134,20 @@ app.post(
                 { httpsAgent: agent }
             );
             const id = readPublishingID(postResponse);
+            if (instagramStoryMode !== 'off') {
+                if (params[PARAMS__AUTO_PUBLISH_TEXT]) {
+                    saveInstagramStoryReceipt(req, id, postResponse.data);
+                    return res.json({
+                        redirectUrl: `/instagramStoryResult/${id}`,
+                    });
+                }
+                const state = getInstagramStoryState(req);
+                state.containers.set(id, true);
+                if (state.containers.size > 20)
+                    state.containers.delete(
+                        state.containers.keys().next().value
+                    );
+            }
             if (params[PARAMS__AUTO_PUBLISH_TEXT]) {
                 // If auto_publish_text is on, the returned ID is the published Threads ID.
                 return res.json({ redirectUrl: `/threads/${id}` });
@@ -1175,6 +1213,12 @@ app.post(
     upload.array(),
     async (req, res) => {
         const { containerId } = req.body;
+        if (!isPublishingID(containerId)) {
+            return res.status(400).json({
+                error: true,
+                message: 'Enter a numeric container ID.',
+            });
+        }
         try {
             const publishThreadsUrl = buildGraphAPIURL(
                 `${req.session.user_id}/threads_publish`,
@@ -1186,13 +1230,87 @@ app.post(
                 {},
                 { httpsAgent: agent }
             );
-            return res.json({ id: readPublishingID(postResponse) });
+            const threadId = readPublishingID(postResponse);
+            const state = getInstagramStoryState(req);
+            if (state.containers.has(containerId)) {
+                state.containers.delete(containerId);
+                saveInstagramStoryReceipt(req, threadId, postResponse.data);
+                return res.json({
+                    redirectUrl: `/instagramStoryResult/${threadId}`,
+                });
+            }
+            return res.json({ id: threadId });
         } catch {
             return res.status(502).json({
                 error: true,
                 message: UNCONFIRMED_PUBLISHING_MESSAGE,
             });
         }
+    }
+);
+
+function getInstagramStoryState(req) {
+    const now = Date.now();
+    for (const [key, state] of instagramStoryStates) {
+        if (state.expiresAt <= now) instagramStoryStates.delete(key);
+    }
+    const key = `${req.sessionID}:${req.session.user_id}`;
+    let state = instagramStoryStates.get(key);
+    if (!state) {
+        if (instagramStoryStates.size >= 100) {
+            instagramStoryStates.delete(
+                instagramStoryStates.keys().next().value
+            );
+        }
+        state = { containers: new Map(), receipts: new Map() };
+        instagramStoryStates.set(key, state);
+    }
+    state.expiresAt = now + (req.session.cookie.maxAge ?? 6000000);
+    return state;
+}
+
+function saveInstagramStoryReceipt(req, postID, data) {
+    const status = data?.[FIELD__CROSSRESHARE_TO_IG_STATUS];
+    const state = getInstagramStoryState(req);
+    state.receipts.set(postID, {
+        postID,
+        status: ['SUCCESS', 'FAILED'].includes(status) ? status : 'UNKNOWN',
+    });
+    if (state.receipts.size > 20)
+        state.receipts.delete(state.receipts.keys().next().value);
+}
+
+const instagramStoryResultRateLimit = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 60,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res, _next, options) => {
+        res.status(options.statusCode).render('error', {
+            title: 'Publishing Result',
+            error: 'Too many publishing result requests. Wait a minute and try again.',
+        });
+    },
+});
+
+app.get(
+    '/instagramStoryResult/:postID',
+    instagramStoryResultRateLimit,
+    loggedInUserChecker,
+    (req, res) => {
+        const receipt = getInstagramStoryState(req).receipts.get(
+            req.params.postID
+        );
+        if (!receipt) {
+            return res.status(404).render('error', {
+                title: 'Publishing Result',
+                error: 'This publishing result is not available.',
+            });
+        }
+        return res.render('instagram_story_result', {
+            title: 'Publishing Result',
+            ...receipt,
+        });
     }
 );
 

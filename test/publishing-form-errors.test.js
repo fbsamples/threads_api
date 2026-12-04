@@ -12,11 +12,21 @@ const { test } = require('node:test');
 
 const fallback = 'Unable to submit the form. Reload the page and try again.';
 
+function deferred() {
+    let resolve;
+    const promise = new Promise((done) => {
+        resolve = done;
+    });
+    return { promise, resolve };
+}
+
 test('publishing forms display server error messages, safely fall back, and keep success behavior', async () => {
     const source = fs.readFileSync(
         path.join(__dirname, '../public/scripts/form.js'),
         'utf8'
     );
+    const unconfirmed =
+        'Publishing was not confirmed. Check Threads before trying again.';
     for (const scenario of [
         {
             payload: {
@@ -34,29 +44,53 @@ test('publishing forms display server error messages, safely fall back, and keep
         { payload: { message: '   ' }, expected: fallback },
         { payload: { message: { text: 'Not a string.' } }, expected: fallback },
         { payload: null, expected: fallback },
-        { invalidJson: true, expected: fallback },
+        {
+            status: 502,
+            invalidJson: true,
+            expected: fallback,
+            media: true,
+            retry: true,
+        },
         ...['/upload', '/publish'].map((action) => ({
             action,
+            autoPublish: action === '/upload',
             status: 502,
-            payload: {
-                error: true,
-                message:
-                    'Publishing was not confirmed. Check Threads before trying again.',
-            },
-            expected:
-                'Publishing was not confirmed. Check Threads before trying again.',
+            payload: { error: true, message: unconfirmed },
+            unconfirmed: true,
         })),
+        {
+            action: '/upload',
+            autoPublish: true,
+            transportError: true,
+            unconfirmed: true,
+        },
+        { action: '/publish', ok: true, invalidJson: true, unconfirmed: true },
+        {
+            action: '/publish',
+            payload: { error: true, message: 'Enter a numeric container ID.' },
+            expected: 'Enter a numeric container ID.',
+            retry: true,
+        },
         { ok: true, payload: { id: '123' }, destination: '/threads/123' },
+        {
+            ok: true,
+            payload: { error: true, message: 'synthetic-private-marker' },
+            expected:
+                'Unable to submit the form. Check the post options and try again.',
+        },
         {
             ok: true,
             payload: { redirectUrl: '/threads/456' },
             destination: '/threads/456',
         },
     ]) {
-        const action = scenario.action ?? '/publish';
+        const action = scenario.action ?? '/upload';
+        const pending = scenario.destination ? deferred() : null;
         let submit;
         let calls = 0;
         const alerts = [];
+        const button = { disabled: false };
+        const uncertaintyMessage = { textContent: '' };
         const overlay = { style: { display: 'none' } };
         const form = {
             addEventListener(name, callback) {
@@ -72,6 +106,8 @@ test('publishing forms display server error messages, safely fall back, and keep
         const Form = class extends FormData {
             constructor() {
                 super();
+                if (scenario.autoPublish) this.set('autoPublishText', 'on');
+                if (scenario.media) this.set('attachmentType[]', 'Image');
             }
         };
         const context = vm.createContext({
@@ -83,11 +119,12 @@ test('publishing forms display server error messages, safely fall back, and keep
                     callback();
                 },
                 getElementById(id) {
-                    return id === 'form'
-                        ? form
-                        : id === 'loadingOverlay'
-                        ? overlay
-                        : {};
+                    return {
+                        form,
+                        submit: button,
+                        loadingOverlay: overlay,
+                        'publish-uncertainty': uncertaintyMessage,
+                    }[id];
                 },
                 querySelector(selector) {
                     assert.equal(selector, 'meta[name="csrf-token"]');
@@ -108,11 +145,22 @@ test('publishing forms display server error messages, safely fall back, and keep
                     'synthetic-csrf-token'
                 );
                 assert.ok(options.body instanceof Form);
-                const status = scenario.status ?? (scenario.ok ? 200 : 400);
+                if (scenario.media) {
+                    assert.equal(options.body.get('attachmentType[]'), 'Image');
+                    assert.equal(options.body.has('autoPublishText'), false);
+                }
+                if (pending && calls === 1) await pending.promise;
+                if (scenario.transportError)
+                    throw new Error('Synthetic connection loss.');
+                const status =
+                    scenario.retry && calls === 2
+                        ? 200
+                        : scenario.status ?? (scenario.ok ? 200 : 400);
                 return {
                     status,
                     ok: status >= 200 && status < 300,
                     async json() {
+                        if (scenario.retry && calls === 2) return { id: '123' };
                         if (scenario.invalidJson)
                             throw new SyntaxError(
                                 'Synthetic non-JSON error response.'
@@ -128,89 +176,168 @@ test('publishing forms display server error messages, safely fall back, and keep
         );
         assert.equal(typeof submit, 'function');
         let prevented = false;
-        await submit({
+        const first = submit({
             target: form,
             preventDefault() {
                 prevented = true;
             },
         });
+        if (pending) {
+            try {
+                assert.equal(calls, 1);
+                await submit({ target: form, preventDefault() {} });
+                assert.equal(
+                    calls,
+                    1,
+                    'An in-flight post is not submitted again.'
+                );
+                assert.equal(window.location.href, '');
+            } finally {
+                pending.resolve();
+                await first;
+            }
+        } else {
+            await first;
+        }
         assert.ok(prevented);
         assert.equal(calls, 1);
         assert.equal(overlay.style.display, 'none');
-        if (scenario.ok) {
+        if (scenario.unconfirmed) {
+            assert.deepEqual(alerts, []);
+            assert.equal(uncertaintyMessage.textContent, unconfirmed);
+            assert.equal(window.location.href, '');
+            assert.equal(button.disabled, true);
+            await submit({ target: form, preventDefault() {} });
+            assert.equal(
+                calls,
+                1,
+                'An unconfirmed post is not submitted again.'
+            );
+            assert.equal(uncertaintyMessage.textContent, unconfirmed);
+        } else if (scenario.ok && !scenario.payload?.error) {
             assert.deepEqual(alerts, []);
             assert.equal(window.location.href, scenario.destination);
+            await submit({ target: form, preventDefault() {} });
+            assert.equal(calls, 1, 'A completed post is not submitted again.');
         } else {
             assert.deepEqual(alerts, [scenario.expected]);
             assert.equal(window.location.href, '');
+            assert.equal(button.disabled, false);
+            assert.equal(uncertaintyMessage.textContent, '');
+            if (scenario.retry) {
+                await submit({ target: form, preventDefault() {} });
+                assert.equal(calls, 2);
+                assert.equal(window.location.href, '/threads/123');
+            }
         }
     }
 });
 
-test('container status only polls while processing and enables publishing when finished', async () => {
+test('container status displays safe failures and polls only while processing', async () => {
     const source = fs.readFileSync(
         path.join(__dirname, '../public/scripts/publish.js'),
         'utf8'
     );
-    for (const state of ['Unknown', 'IN_PROGRESS', 'FINISHED']) {
-        const failed = state === 'Unknown';
+    for (const [status, expected, label] of [
+        [
+            undefined,
+            'Unable to check the post status. Refresh this page to try again.',
+            'Unknown',
+        ],
+        [
+            'synthetic-private-marker',
+            'Unable to check the post status. Refresh this page to try again.',
+            'Unknown',
+        ],
+        ['ERROR', 'The post could not be processed.', 'ERROR'],
+        [
+            'EXPIRED',
+            'The media container expired without publishing.',
+            'EXPIRED',
+        ],
+        [
+            'PUBLISHED',
+            'This media has already been published. Check Threads for your post.',
+            'PUBLISHED',
+        ],
+        ['IN_PROGRESS', '', 'IN_PROGRESS'],
+        ['FINISHED', '', 'FINISHED'],
+    ]) {
+        const message = { textContent: '' };
+        const indicator = { innerText: 'Previous status' };
+        const explanation = {
+            children: ['Previous explanation'],
+            replaceChildren(...children) {
+                this.children = children;
+            },
+        };
+        const button = {
+            disabled: false,
+            removeAttribute() {
+                this.disabled = false;
+            },
+        };
         const timers = [];
         const logs = [];
         let loading = false;
-        let disabled = true;
+        let loadingAtFetch;
+        let ended = 0;
         let requests = 0;
-        const fields = {
-            'container-id': { getAttribute: () => '999' },
-            'container-status': {},
-            'error-message': {},
-            submit: {
-                removeAttribute(name) {
-                    assert.equal(name, 'disabled');
-                    disabled = false;
-                },
-            },
-        };
-        await vm.runInNewContext(source + '\nqueryContainerStatus();', {
+        const query = vm.runInNewContext(source + '\nqueryContainerStatus;', {
             document: {
                 addEventListener() {},
-                getElementById: (id) => fields[id],
-            },
-            async fetch(url) {
-                requests++;
-                assert.equal(url, '/container/status/999');
-                assert.equal(loading, true);
-                return new Response(
-                    JSON.stringify(
-                        failed
-                            ? { message: 'synthetic-status-marker' }
-                            : { status: state }
-                    ),
-                    { status: failed ? 502 : 200 }
-                );
+                getElementById(id) {
+                    return id === 'container-id'
+                        ? { getAttribute: () => '999' }
+                        : id === 'container-status'
+                        ? indicator
+                        : id === 'error-message'
+                        ? message
+                        : id === 'submit'
+                        ? button
+                        : id === 'status-explanation'
+                        ? explanation
+                        : undefined;
+                },
             },
             onAsyncRequestStarting() {
                 loading = true;
             },
             onAsyncRequestEnded() {
                 loading = false;
-            },
-            setTimeout(callback, delay) {
-                assert.equal(callback.name, 'queryContainerStatus');
-                timers.push(delay);
+                ended++;
             },
             console: { error: (...args) => logs.push(args) },
+            async fetch(url) {
+                requests++;
+                loadingAtFetch = loading;
+                assert.equal(url, '/container/status/999');
+                return {
+                    ok: status !== undefined,
+                    json: async () => ({
+                        status,
+                        error_message: 'synthetic-private-marker',
+                    }),
+                };
+            },
+            setTimeout(fn, delay) {
+                timers.push({ fn, delay });
+            },
         });
+        await query();
         assert.equal(requests, 1);
+        assert.equal(ended, 1);
+        assert.equal(loadingAtFetch, true);
         assert.equal(loading, false);
-        assert.equal(fields['container-status'].innerText, state);
-        assert.equal(
-            fields['error-message'].textContent,
-            failed
-                ? 'Unable to check the post status. Refresh this page to try again.'
-                : ''
-        );
-        assert.equal(disabled, state !== 'FINISHED');
-        assert.deepEqual(timers, state === 'IN_PROGRESS' ? [5000] : []);
         assert.deepEqual(logs, []);
+        assert.equal(indicator.innerText, label);
+        assert.equal(message.textContent, expected);
+        assert.equal(button.disabled, status !== 'FINISHED');
+        assert.deepEqual(
+            timers.map(({ delay }) => delay),
+            status === 'IN_PROGRESS' ? [5000] : []
+        );
+        if (status === 'IN_PROGRESS') assert.equal(timers[0].fn, query);
+        assert.deepEqual(explanation.children, []);
     }
 });

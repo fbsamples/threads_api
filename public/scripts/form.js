@@ -107,22 +107,35 @@ function isFormDataValid(data) {
 
 async function processFormAsync(urlGenerator) {
     const form = document.getElementById('form');
+    const uncertaintyMessage = document.getElementById('publish-uncertainty');
+    let submitting = false;
+    function showUnconfirmedPublish() {
+        uncertaintyMessage.textContent =
+            'Publishing was not confirmed. Check Threads before trying again.';
+    }
+
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (submitting) return;
 
         const button = document.getElementById('submit');
         const formData = new FormData(e.target, button);
+        if (!isFormDataValid(formData)) return;
 
-        if (!isFormDataValid(formData)) {
-            return;
-        }
-
+        const action = form.getAttribute('action');
+        const publishesPost =
+            action === '/publish' ||
+            (action === '/upload' &&
+                !formData.has('attachmentType[]') &&
+                formData.get('autoPublishText') === 'on');
+        submitting = true;
+        button.disabled = true;
         onAsyncRequestStarting();
 
-        let id;
-        let redirectUrl;
+        let destination;
+        let unconfirmed = false;
         try {
-            let response = await fetch(e.target.getAttribute('action'), {
+            const response = await fetch(action, {
                 method: 'POST',
                 mode: 'same-origin',
                 headers: {
@@ -132,39 +145,59 @@ async function processFormAsync(urlGenerator) {
                 },
                 body: formData,
             });
-
-            if (response.ok) {
-                let jsonResponse = await response.json();
-                id = jsonResponse.id;
-                redirectUrl = jsonResponse.redirectUrl;
+            const data = await response.json().catch(() => null);
+            if (
+                response.ok &&
+                !data?.error &&
+                typeof data?.id === 'string' &&
+                /^[1-9]\d*$/.test(data.id)
+            ) {
+                destination = urlGenerator(data.id);
+            } else if (
+                response.ok &&
+                !data?.error &&
+                typeof data?.redirectUrl === 'string' &&
+                /^\/(?:threads|instagramStoryResult)\/[1-9]\d*$/.test(
+                    data.redirectUrl
+                )
+            ) {
+                destination = data.redirectUrl;
+            } else if (
+                publishesPost &&
+                !(
+                    !response.ok &&
+                    [400, 401, 403, 429].includes(response.status) &&
+                    data?.error === true
+                )
+            ) {
+                unconfirmed = true;
+                showUnconfirmedPublish();
+            } else if (response.ok) {
+                alert(
+                    'Unable to submit the form. Check the post options and try again.'
+                );
             } else {
-                const fallback =
-                    'Unable to submit the form. Reload the page and try again.';
-                let message = fallback;
-                try {
-                    const errorResponse = await response.json();
-                    if (
-                        typeof errorResponse?.message === 'string' &&
-                        errorResponse.message.trim()
-                    ) {
-                        message = errorResponse.message;
-                    }
-                } catch {
-                    // Non-JSON error responses use the generic message.
-                }
-                alert(message);
+                alert(
+                    typeof data?.message === 'string' && data.message.trim()
+                        ? data.message
+                        : 'Unable to submit the form. Reload the page and try again.'
+                );
             }
-        } catch (error) {
-            console.error('There was an error:', error);
-            alert('Unable to submit the form.');
+        } catch {
+            if (publishesPost) {
+                unconfirmed = true;
+                showUnconfirmedPublish();
+            } else {
+                alert('Unable to submit the form.');
+            }
         } finally {
             onAsyncRequestEnded();
+            if (!destination && !unconfirmed) {
+                submitting = false;
+                button.disabled = false;
+            }
         }
 
-        if (id) {
-            window.location.href = urlGenerator(id);
-        } else if (redirectUrl) {
-            window.location.href = redirectUrl;
-        }
+        if (destination) window.location.href = destination;
     });
 }

@@ -1,0 +1,15 @@
+extends layout.pug
+
+block head
+    meta(name='viewport' content='width=device-width, initial-scale=1')
+
+block content
+    p Your Threads post was published.
+    if status === 'SUCCESS'
+        p The post was shared to Instagram Stories.
+    else if status === 'FAILED'
+        p Sharing to Instagram Stories failed.
+    else
+        p Sharing to Instagram Stories could not be confirmed.
+    p
+        a(href=`/threads/${postID}`) View Threads Post

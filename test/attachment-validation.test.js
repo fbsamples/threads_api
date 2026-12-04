@@ -66,6 +66,8 @@ async function startApp(t, api) {
         /name="csrf-token" content="([a-f0-9]{64})"/
     )[1];
     return {
+        base,
+        cookie,
         logs,
         request: (route, body) =>
             fetch(base + route, {
@@ -560,6 +562,468 @@ test('upload validates attachments and applies location tags and AI disclosure o
         'true'
     );
     assert.equal(autoPublishTarget.searchParams.get('is_made_with_ai'), 'true');
+
+    const storyCalls = [];
+    let reads = 0;
+    const stories = await startApp(t, {
+        get() {
+            reads++;
+            throw new Error('Unexpected read.');
+        },
+        post: async (url) => {
+            storyCalls.push(new URL(url));
+            return { status: 200, data: { id: '999' } };
+        },
+    });
+    for (const values of [
+        { instagramStoryMode: 'bad' },
+        { instagramStoryMode: ['light', 'dark'] },
+        { instagramStoryMode: 'light', ghostPostMedia: 'true' },
+    ]) {
+        await checkError(
+            await stories.request('/upload', uploadForm(values)),
+            400,
+            values.ghostPostMedia
+                ? 'Ghost posts cannot be shared to Instagram Stories.'
+                : 'Choose Off, Light, or Dark for Instagram Stories.'
+        );
+        assert.equal(storyCalls.length, 0);
+        assert.equal(reads, 0);
+    }
+    for (const mode of ['off', 'light', 'dark']) {
+        for (const fields of [
+            {},
+            media,
+            {
+                attachmentType: ['Video'],
+                attachmentUrl: ['https://example.invalid/video.mp4'],
+            },
+            mediaSet(2, 'mixed'),
+        ]) {
+            const start = storyCalls.length;
+            const types = fields.attachmentType ?? [];
+            const carousel = types.length > 1;
+            const aiDisclosure = carousel && mode === 'dark';
+            const response = await stories.request(
+                '/upload',
+                uploadForm({
+                    ...fields,
+                    instagramStoryMode: mode,
+                    ...(aiDisclosure ? { isMadeWithAI: 'on' } : {}),
+                })
+            );
+            assert.equal(response.status, 200);
+            assert.deepEqual(await response.json(), { id: '999' });
+            const batch = storyCalls.slice(start);
+            const parent = batch.at(-1);
+            assert.equal(
+                parent.searchParams.get('is_made_with_ai'),
+                aiDisclosure ? 'true' : null
+            );
+            assert.equal(batch.length, carousel ? types.length + 1 : 1);
+            assert.equal(
+                parent.searchParams.get('media_type'),
+                carousel ? 'CAROUSEL' : types[0]?.toUpperCase() ?? 'TEXT'
+            );
+            if (carousel) {
+                assert.equal(
+                    parent.searchParams.get('children').split(',').length,
+                    types.length
+                );
+            }
+
+            assert.equal(
+                parent.searchParams.get('crossreshare_to_ig'),
+                mode === 'off' ? null : 'true'
+            );
+            assert.equal(
+                parent.searchParams.get('crossreshare_to_ig_dark_mode'),
+                mode === 'dark' ? 'true' : null
+            );
+            for (const [index, child] of batch.slice(0, -1).entries()) {
+                assert.equal(child.searchParams.has('is_made_with_ai'), false);
+                assert.equal(
+                    child.searchParams.get('is_carousel_item'),
+                    'true'
+                );
+                assert.equal(
+                    child.searchParams.get('media_type'),
+                    types[index].toUpperCase()
+                );
+                assert.equal(
+                    child.searchParams.has('crossreshare_to_ig'),
+                    false
+                );
+                assert.equal(
+                    child.searchParams.has('crossreshare_to_ig_dark_mode'),
+                    false
+                );
+            }
+        }
+    }
+    assert.deepEqual(stories.logs, []);
+    assert.equal(reads, 0);
+});
+
+function deferred() {
+    let resolve;
+    const promise = new Promise((done) => {
+        resolve = done;
+    });
+    return { promise, resolve };
+}
+
+test('Instagram Story outcomes retain the published post without retrying', async (t) => {
+    let status = 'SUCCESS';
+    let posts = 0;
+    let reads = 0;
+    let nextContainerID = 999;
+    let nextPostID = 888;
+    const outcomes = new Map();
+    const authCalls = [];
+    const race = [
+        {
+            text: 'First Story',
+            containerID: '2001',
+            postID: '3001',
+            status: 'SUCCESS',
+        },
+        {
+            text: 'Second Story',
+            containerID: '2002',
+            postID: '3002',
+            status: 'FAILED',
+        },
+    ].map((row) => ({
+        ...row,
+        create: {
+            started: deferred(),
+            finish: deferred(),
+        },
+        publish: {
+            started: deferred(),
+            finish: deferred(),
+        },
+    }));
+    const dispatched = [];
+    const api = {
+        get(url, config) {
+            const u = new URL(url);
+            if (u.pathname === '/access_token') {
+                authCalls.push({ method: 'GET', url: u, config });
+                return { data: { access_token: 'synthetic-extended-token' } };
+            }
+            reads++;
+            assert.fail('Unexpected Graph read.');
+        },
+        post: async (url, body, config) => {
+            const u = new URL(url);
+            if (u.pathname === '/oauth/access_token') {
+                authCalls.push({ method: 'POST', url: u, body, config });
+                return {
+                    data: config.transformResponse[0](
+                        '{"access_token":"synthetic-oauth-token","user_id":456}'
+                    ),
+                };
+            }
+            posts++;
+            dispatched.push(u);
+            assert.deepEqual(Object.keys(body), []);
+            assert.ok(config.httpsAgent instanceof https.Agent);
+            const publishing = u.pathname.endsWith('/threads_publish');
+            const row = race.find(({ text, containerID }) =>
+                publishing
+                    ? u.searchParams.get('creation_id') === containerID
+                    : u.searchParams.get('text') === text
+            );
+            if (row) {
+                const gate = publishing ? row.publish : row.create;
+                gate.started.resolve();
+                return gate.finish.promise;
+            }
+            if (u.pathname.endsWith('/threads_publish')) {
+                assert.equal(u.searchParams.has('crossreshare_to_ig'), false);
+                assert.equal(
+                    u.searchParams.has('crossreshare_to_ig_dark_mode'),
+                    false
+                );
+                return {
+                    status: 200,
+                    data: outcomes.get(u.searchParams.get('creation_id')),
+                };
+            }
+            if (u.searchParams.get('auto_publish_text') === 'true') {
+                return {
+                    status: 200,
+                    data: {
+                        id: String(nextPostID++),
+                        crossreshare_to_ig_status: 'SUCCESS',
+                    },
+                };
+            }
+            const id = String(nextContainerID++);
+            outcomes.set(id, {
+                id: String(nextPostID++),
+                crossreshare_to_ig_status: status,
+            });
+            return { status: 200, data: { id } };
+        },
+    };
+    const app = await startApp(t, api);
+    for (const value of [
+        'SUCCESS',
+        'FAILED',
+        undefined,
+        'synthetic-private-marker',
+    ]) {
+        status = value;
+        const containerID = String(nextContainerID);
+        const postID = String(nextPostID);
+        const create = await app.request(
+            '/upload',
+            uploadForm({ instagramStoryMode: 'light' })
+        );
+        assert.deepEqual(await create.json(), { id: containerID });
+        const before = posts;
+        const published = await app.request(
+            '/publish',
+            uploadForm({ containerId: containerID })
+        );
+        assert.equal(published.status, 200);
+        const redirectUrl = `/instagramStoryResult/${postID}`;
+        assert.deepEqual(await published.json(), { redirectUrl });
+        assert.equal(posts, before + 1);
+        const receipt = await app.request(redirectUrl);
+        assert.equal(receipt.status, 200);
+        const html = await receipt.text();
+        assert.match(html, /Your Threads post was published/);
+        assert.ok(html.includes(`href="/threads/${postID}"`));
+        assert.match(
+            html,
+            value === 'SUCCESS'
+                ? /The post was shared to Instagram Stories/
+                : value === 'FAILED'
+                ? /Sharing to Instagram Stories failed/
+                : /Sharing to Instagram Stories could not be confirmed/
+        );
+        assert.doesNotMatch(
+            html,
+            /synthetic-private-marker|synthetic-token|<form/
+        );
+        assert.equal(posts, before + 1);
+    }
+    assert.equal((await app.request('/instagramStoryResult/777')).status, 404);
+    const before = posts;
+    const autoPostID = String(nextPostID);
+    const autoReceipt = `/instagramStoryResult/${autoPostID}`;
+    const auto = await app.request(
+        '/upload',
+        uploadForm({ instagramStoryMode: 'dark', autoPublishText: 'on' })
+    );
+    assert.deepEqual(await auto.json(), { redirectUrl: autoReceipt });
+    assert.equal(posts, before + 1);
+    const autoTarget = dispatched.at(-1);
+    assert.equal(autoTarget.pathname, '/456/threads');
+    assert.equal(autoTarget.searchParams.get('auto_publish_text'), 'true');
+    assert.equal(
+        autoTarget.searchParams.get('crossreshare_to_ig_dark_mode'),
+        'true'
+    );
+    assert.equal(autoTarget.searchParams.get('crossreshare_to_ig'), 'true');
+    const receipt = await app.request(autoReceipt);
+    assert.equal(receipt.status, 200);
+    const html = await receipt.text();
+    assert.match(html, /The post was shared to Instagram Stories/);
+    assert.ok(html.includes(`href="/threads/${autoPostID}"`));
+    assert.equal(posts, before + 1);
+    assert.equal(reads, 0);
+    assert.deepEqual(app.logs, []);
+    const authorization = await app.request('/login');
+    const scope = new URL(authorization.headers.get('location')).searchParams
+        .get('scope')
+        .split(',');
+    assert.equal(
+        scope.filter((x) => x === 'threads_share_to_instagram').length,
+        1
+    );
+    for (const name of [
+        'threads_basic',
+        'threads_content_publish',
+        'threads_manage_insights',
+        'threads_manage_replies',
+        'threads_read_replies',
+        'threads_keyword_search',
+        'threads_manage_mentions',
+        'threads_delete',
+        'threads_location_tagging',
+        'threads_profile_discovery',
+    ])
+        assert.ok(scope.includes(name));
+
+    // Use a fresh limiter budget; both clients below share this server.
+    const raceApp = await startApp(t, api);
+    const waitForBoth = (stage, requests) =>
+        Promise.race([
+            Promise.all(race.map((row) => row[stage].started.promise)),
+            ...requests.map((request) =>
+                request.then(() =>
+                    assert.fail(
+                        `A ${stage} returned before both requests reached Graph.`
+                    )
+                )
+            ),
+        ]);
+    const creationReply = (row) => ({
+        status: 200,
+        data: { id: row.containerID },
+    });
+    const publishReply = (row) => ({
+        status: 200,
+        data: { id: row.postID, crossreshare_to_ig_status: row.status },
+    });
+    const raceStart = dispatched.length;
+    try {
+        const creations = race.map(({ text }) =>
+            raceApp.request(
+                '/upload',
+                uploadForm({ text, instagramStoryMode: 'light' })
+            )
+        );
+        await waitForBoth('create', creations);
+        for (const row of race) row.create.finish.resolve(creationReply(row));
+        for (const [index, created] of creations.entries()) {
+            const response = await created;
+            assert.equal(response.status, 200);
+            assert.deepEqual(await response.json(), {
+                id: race[index].containerID,
+            });
+        }
+        const publications = race.map(({ containerID }) =>
+            raceApp.request(
+                '/publish',
+                uploadForm({ containerId: containerID })
+            )
+        );
+        await waitForBoth('publish', publications);
+        for (const i of [1, 0]) {
+            const row = race[i];
+            row.publish.finish.resolve(publishReply(row));
+            const response = await publications[i];
+            assert.equal(response.status, 200);
+            assert.deepEqual(await response.json(), {
+                redirectUrl: `/instagramStoryResult/${row.postID}`,
+            });
+        }
+    } finally {
+        for (const row of race) {
+            row.create.finish.resolve(creationReply(row));
+            row.publish.finish.resolve(publishReply(row));
+        }
+    }
+    const [firstStory, secondStory] = race;
+    const publishedRoutes = dispatched.slice(raceStart);
+    assert.deepEqual(
+        publishedRoutes.map((u) => u.pathname),
+        [
+            '/456/threads',
+            '/456/threads',
+            '/456/threads_publish',
+            '/456/threads_publish',
+        ]
+    );
+    assert.deepEqual(
+        publishedRoutes
+            .slice(2)
+            .map((u) => u.searchParams.get('creation_id'))
+            .sort(),
+        ['2001', '2002']
+    );
+    const beforeReceipt = [posts, reads, authCalls.length];
+    for (const row of [firstStory, secondStory, firstStory]) {
+        const response = await raceApp.request(
+            `/instagramStoryResult/${row.postID}`
+        );
+        assert.equal(response.status, 200);
+        const html = await response.text();
+        assert.ok(html.includes(`href="/threads/${row.postID}"`));
+        assert.match(
+            html,
+            row.status === 'SUCCESS'
+                ? /The post was shared to Instagram Stories/
+                : /Sharing to Instagram Stories failed/
+        );
+        assert.doesNotMatch(html, /<form|synthetic-private-marker/);
+    }
+    assert.deepEqual([posts, reads, authCalls.length], beforeReceipt);
+
+    const login = await fetch(`${raceApp.base}/login`, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(login.status, 302);
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    assert.notEqual(cookie, raceApp.cookie);
+    const state = new URL(login.headers.get('location')).searchParams.get(
+        'state'
+    );
+    assert.ok(state);
+    const callback = await fetch(
+        `${raceApp.base}/callback?${new URLSearchParams({
+            code: 'synthetic-code',
+            state,
+        })}`,
+        {
+            headers: { cookie },
+            redirect: 'manual',
+            signal: AbortSignal.timeout(5000),
+        }
+    );
+    assert.equal(callback.status, 302);
+    assert.equal(callback.headers.get('location'), '/account');
+    assert.deepEqual(
+        authCalls.map(({ method, url }) => `${method} ${url.pathname}`),
+        ['POST /oauth/access_token', 'GET /access_token']
+    );
+    assert.equal(
+        new URLSearchParams(authCalls[0].body).get('code'),
+        'synthetic-code'
+    );
+    assert.equal(
+        authCalls[1].url.searchParams.get('access_token'),
+        'synthetic-oauth-token'
+    );
+    const isolated = await fetch(
+        `${raceApp.base}/instagramStoryResult/${firstStory.postID}`,
+        {
+            headers: { cookie },
+            redirect: 'manual',
+            signal: AbortSignal.timeout(5000),
+        }
+    );
+    assert.equal(isolated.status, 404);
+    assert.deepEqual([posts, reads], beforeReceipt.slice(0, 2));
+    assert.equal(authCalls.length, 2);
+    const beforeLimit = [posts, reads, authCalls.length];
+    const receiptPath = `/instagramStoryResult/${firstStory.postID}`;
+    // Four receipt requests above count against the same IP budget.
+    for (let count = 4; count < 60; count++) {
+        const receipt = await raceApp.request(receiptPath);
+        assert.equal(receipt.status, 200);
+        const html = await receipt.text();
+        if (count === 59)
+            assert.ok(html.includes(`href="/threads/${firstStory.postID}"`));
+    }
+    const limited = await raceApp.request(receiptPath);
+    assert.equal(limited.status, 429);
+    assert.match(limited.headers.get('content-type'), /^text\/html\b/);
+    assert.match(
+        await limited.text(),
+        /Too many publishing result requests\. Wait a minute and try again\./
+    );
+    const retryAfter = Number(limited.headers.get('retry-after'));
+    assert.ok(retryAfter > 0 && retryAfter <= 60);
+    assert.deepEqual([posts, reads, authCalls.length], beforeLimit);
+    assert.deepEqual(raceApp.logs, []);
 });
 
 test('browser rejects incompatible media attachments before submitting', () => {
