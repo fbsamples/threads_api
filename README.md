@@ -6,7 +6,7 @@ Use this sample app to try the [Threads API](https://developers.facebook.com/doc
 
 -   **Login and Account:** Sign in with Threads. View your profile details or sign out.
 -   **Publishing:** Publish text, image, video, and carousel posts.
--   **Publishing Options:** Add topic tags, link attachments, alt text, and polls. Set the reply audience, add spoilers, or create ghost posts.
+-   **Publishing Options:** Add topic tags, link attachments, alt text, and polls. Set the reply audience, add spoilers, or create ghost posts. Select **AI-Generated Content** to request an **AI info** label on a post (not available for ghost posts).
 -   **Replies, Quotes, and Reposts:** Reply to, quote, or repost an existing post.
 -   **Post Browsing:** Browse your posts, your replies, and posts that mention you. View post details and conversations.
 -   **Reply Management:** Hide or unhide replies in the direct-replies view.

@@ -64,6 +64,12 @@ block content
                 input(type='checkbox' name='autoPublishText' id='autoPublishText')
                 | Auto-Publish (only for text posts)
 
+        div
+            label.upload-checkbox
+                input(type='checkbox' name='isMadeWithAI' id='is-made-with-ai' value='on' aria-describedby='ai-info-hint')
+                | AI-Generated Content
+            p#ai-info-hint Select to request an AI info label. Leaving this unchecked does not prevent automatic labeling.
+
         div.ghost-post-media-control
             label.upload-checkbox
                 input(type='checkbox' name='ghostPostMedia' value='true')

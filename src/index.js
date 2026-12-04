@@ -105,6 +105,7 @@ const PARAMS__DELETE_QUOTA_USAGE = 'delete_quota_usage';
 const PARAMS__FIELDS = 'fields';
 const PARAMS__HIDE = 'hide';
 const PARAMS__INPUT_TOKEN = 'input_token';
+const PARAMS__IS_MADE_WITH_AI = 'is_made_with_ai';
 const PARAMS__LIMIT = 'limit';
 const PARAMS__LINK_ATTACHMENT = 'link_attachment';
 const PARAMS__LOCATION_ID = 'location_id';
@@ -860,6 +861,7 @@ app.post(
             quotePostId,
             spoilerMedia,
             ghostPostMedia,
+            isMadeWithAI,
         } = req.body;
 
         const pollOptions = [
@@ -965,11 +967,26 @@ app.post(
             });
         }
 
+        if (isMadeWithAI !== undefined && isMadeWithAI !== 'on') {
+            return res.status(400).json({
+                error: true,
+                message: 'Check the AI-Generated Content option and try again.',
+            });
+        }
+        const discloseAI = isMadeWithAI === 'on';
+        if (discloseAI && ghostPostMedia) {
+            return res.status(400).json({
+                error: true,
+                message: 'Ghost posts cannot request an AI info label.',
+            });
+        }
+
         const params = {
             [PARAMS__REPLY_CONTROL]: replyControl,
             [PARAMS__REPLY_TO_ID]: replyToId,
         };
         if (locationID) params[PARAMS__LOCATION_ID] = locationID;
+        if (discloseAI) params[PARAMS__IS_MADE_WITH_AI] = true;
         if (linkAttachment) {
             params[PARAMS__LINK_ATTACHMENT] = linkAttachment;
         }

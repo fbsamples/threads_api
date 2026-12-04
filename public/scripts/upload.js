@@ -172,8 +172,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         'poll-attachment-options'
     );
 
+    const aiCheckbox = document.getElementById('is-made-with-ai');
     if (ghostPostCheckbox) {
         ghostPostCheckbox.addEventListener('change', async () => {
+            if (aiCheckbox) {
+                aiCheckbox.disabled = ghostPostCheckbox.checked;
+                if (ghostPostCheckbox.checked) aiCheckbox.checked = false;
+            }
             if (locationInput) {
                 locationInput.disabled = ghostPostCheckbox.checked;
                 if (ghostPostCheckbox.checked) locationInput.value = '';
