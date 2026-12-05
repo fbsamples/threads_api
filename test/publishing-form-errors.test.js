@@ -35,6 +35,17 @@ test('publishing forms display server error messages, safely fall back, and keep
         { payload: { message: { text: 'Not a string.' } }, expected: fallback },
         { payload: null, expected: fallback },
         { invalidJson: true, expected: fallback },
+        ...['/upload', '/publish'].map((action) => ({
+            action,
+            status: 502,
+            payload: {
+                error: true,
+                message:
+                    'Publishing was not confirmed. Check Threads before trying again.',
+            },
+            expected:
+                'Publishing was not confirmed. Check Threads before trying again.',
+        })),
         { ok: true, payload: { id: '123' }, destination: '/threads/123' },
         {
             ok: true,
@@ -42,6 +53,7 @@ test('publishing forms display server error messages, safely fall back, and keep
             destination: '/threads/456',
         },
     ]) {
+        const action = scenario.action ?? '/publish';
         let submit;
         let calls = 0;
         const alerts = [];
@@ -53,7 +65,7 @@ test('publishing forms display server error messages, safely fall back, and keep
             },
             getAttribute(name) {
                 assert.equal(name, 'action');
-                return '/publish';
+                return action;
             },
         };
         const window = { location: { href: '' } };
@@ -88,7 +100,7 @@ test('publishing forms display server error messages, safely fall back, and keep
             console: { error() {} },
             async fetch(url, options) {
                 calls++;
-                assert.equal(url, '/publish');
+                assert.equal(url, action);
                 assert.equal(options.method, 'POST');
                 assert.equal(options.mode, 'same-origin');
                 assert.equal(
@@ -96,8 +108,10 @@ test('publishing forms display server error messages, safely fall back, and keep
                     'synthetic-csrf-token'
                 );
                 assert.ok(options.body instanceof Form);
+                const status = scenario.status ?? (scenario.ok ? 200 : 400);
                 return {
-                    ok: scenario.ok === true,
+                    status,
+                    ok: status >= 200 && status < 300,
                     async json() {
                         if (scenario.invalidJson)
                             throw new SyntaxError(
@@ -130,5 +144,73 @@ test('publishing forms display server error messages, safely fall back, and keep
             assert.deepEqual(alerts, [scenario.expected]);
             assert.equal(window.location.href, '');
         }
+    }
+});
+
+test('container status only polls while processing and enables publishing when finished', async () => {
+    const source = fs.readFileSync(
+        path.join(__dirname, '../public/scripts/publish.js'),
+        'utf8'
+    );
+    for (const state of ['Unknown', 'IN_PROGRESS', 'FINISHED']) {
+        const failed = state === 'Unknown';
+        const timers = [];
+        const logs = [];
+        let loading = false;
+        let disabled = true;
+        let requests = 0;
+        const fields = {
+            'container-id': { getAttribute: () => '999' },
+            'container-status': {},
+            'error-message': {},
+            submit: {
+                removeAttribute(name) {
+                    assert.equal(name, 'disabled');
+                    disabled = false;
+                },
+            },
+        };
+        await vm.runInNewContext(source + '\nqueryContainerStatus();', {
+            document: {
+                addEventListener() {},
+                getElementById: (id) => fields[id],
+            },
+            async fetch(url) {
+                requests++;
+                assert.equal(url, '/container/status/999');
+                assert.equal(loading, true);
+                return new Response(
+                    JSON.stringify(
+                        failed
+                            ? { message: 'synthetic-status-marker' }
+                            : { status: state }
+                    ),
+                    { status: failed ? 502 : 200 }
+                );
+            },
+            onAsyncRequestStarting() {
+                loading = true;
+            },
+            onAsyncRequestEnded() {
+                loading = false;
+            },
+            setTimeout(callback, delay) {
+                assert.equal(callback.name, 'queryContainerStatus');
+                timers.push(delay);
+            },
+            console: { error: (...args) => logs.push(args) },
+        });
+        assert.equal(requests, 1);
+        assert.equal(loading, false);
+        assert.equal(fields['container-status'].innerText, state);
+        assert.equal(
+            fields['error-message'].textContent,
+            failed
+                ? 'Unable to check the post status. Refresh this page to try again.'
+                : ''
+        );
+        assert.equal(disabled, state !== 'FINISHED');
+        assert.deepEqual(timers, state === 'IN_PROGRESS' ? [5000] : []);
+        assert.deepEqual(logs, []);
     }
 });

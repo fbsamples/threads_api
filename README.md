@@ -12,6 +12,7 @@ Use this sample app to try the [Threads API](https://developers.facebook.com/doc
 -   **Reply Management:** Hide or unhide replies in the direct-replies view.
 -   **Search:** Search by keyword or topic tag. Choose Top or Recent results. Filter by date, media type, and author. See the [Search Guide](https://developers.facebook.com/documentation/threads/keyword-search) for parameters and limits.
 -   **Public Profiles:** Look up a public profile. Browse its posts.
+-   **Public Location Search:** Find a location to add to your post. View its details.
 -   **Post Insights:** View post metrics. Filter by date.
 -   **User Insights:** View account metrics. Filter by date.
 -   **Quotas:** View API usage. Refresh the reported counts.

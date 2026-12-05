@@ -28,11 +28,13 @@ const upload = multer();
 const DEFAULT_THREADS_QUERY_LIMIT = 10;
 const MAX_MEDIA_ATTACHMENTS = 20;
 
+const FIELD__ADDRESS = 'address';
 const FIELD__ALT_TEXT = 'alt_text';
 const FIELD__APPLICATION = 'application';
 const FIELD__APP_SCOPED_USER_ID = 'user_id';
+const FIELD__CITY = 'city';
 const FIELD__CLICKS = 'clicks';
-const FIELD__ERROR_MESSAGE = 'error_message';
+const FIELD__COUNTRY = 'country';
 const FIELD__EXPIRES_AT = 'expires_at';
 const FIELD__FOLLOWERS_COUNT = 'followers_count';
 const FIELD__HIDE_STATUS = 'hide_status';
@@ -41,7 +43,9 @@ const FIELD__ISSUED_AT = 'issued_at';
 const FIELD__IS_REPLY = 'is_reply';
 const FIELD__IS_VERIFIED = 'is_verified';
 const FIELD__IS_QUOTE_POST = 'is_quote_post';
+const FIELD__LATITUDE = 'latitude';
 const FIELD__LIKES = 'likes';
+const FIELD__LONGITUDE = 'longitude';
 const FIELD__LINK_ATTACHMENT_URL = 'link_attachment_url';
 const FIELD__TOPIC_TAG = 'topic_tag';
 const FIELD__MEDIA_TYPE = 'media_type';
@@ -51,6 +55,7 @@ const FIELD__OWNER = 'owner';
 const FIELD__GIF_URL = 'gif_url';
 const FIELD__PERMALINK = 'permalink';
 const FIELD__POLL_ATTACHMENT = 'poll_attachment';
+const FIELD__POSTAL_CODE = 'postal_code';
 const FIELD__REPLIES = 'replies';
 const FIELD__REPOSTS = 'reposts';
 const FIELD__QUOTED_POST = 'quoted_post';
@@ -101,6 +106,7 @@ const PARAMS__HIDE = 'hide';
 const PARAMS__INPUT_TOKEN = 'input_token';
 const PARAMS__LIMIT = 'limit';
 const PARAMS__LINK_ATTACHMENT = 'link_attachment';
+const PARAMS__LOCATION_ID = 'location_id';
 const PARAMS__LOCATION_SEARCH_CONFIG = 'location_search_config';
 const PARAMS__LOCATION_SEARCH_QUOTA_USAGE = 'location_search_quota_usage';
 const PARAMS__MEDIA_TYPE = 'media_type';
@@ -744,15 +750,32 @@ app.get('/publishingLimit', loggedInUserChecker, async (req, res) => {
 });
 
 app.get('/upload', loggedInUserChecker, (req, res) => {
-    const { replyToId: replyToID, quotePostId: quotePostID } = req.query;
+    const {
+        replyToId: replyToID,
+        quotePostId: quotePostID,
+        locationId: rawLocationID = '',
+    } = req.query;
+    const locationID =
+        typeof rawLocationID === 'string' ? rawLocationID.trim() : '';
     let title = 'Upload';
     if (replyToID !== undefined) title = 'Upload (Reply)';
     else if (quotePostID) title = 'Upload (Quote)';
-    res.render('upload', {
+    const values = {
         title,
         replyToId: replyToID,
         quotePostId: quotePostID,
-    });
+        locationId: locationID,
+    };
+    if (
+        typeof rawLocationID !== 'string' ||
+        (locationID && !isLocationID(locationID))
+    ) {
+        return res.status(400).render('upload', {
+            ...values,
+            error: 'Enter a numeric location ID.',
+        });
+    }
+    res.render('upload', values);
 });
 
 app.post('/repost', upload.array(), async (req, res) => {
@@ -775,6 +798,28 @@ app.post('/repost', upload.array(), async (req, res) => {
         });
     }
 });
+
+const PUBLISHING_STATUSES = new Set([
+    'ERROR',
+    'EXPIRED',
+    'FINISHED',
+    'IN_PROGRESS',
+    'PUBLISHED',
+]);
+const UNCONFIRMED_PUBLISHING_MESSAGE =
+    'Publishing was not confirmed. Check Threads before trying again.';
+
+function isPublishingID(id) {
+    return typeof id === 'string' && /^[1-9]\d*$/.test(id);
+}
+
+function readPublishingID(response) {
+    const data = response?.data;
+    if (data?.error || !isPublishingID(data?.id)) {
+        throw new Error('Invalid publishing response.');
+    }
+    return data.id;
+}
 
 const publishingRateLimit = rateLimit({
     windowMs: 60 * 1000,
@@ -805,6 +850,7 @@ app.post(
             replyToId,
             topicTag = '',
             linkAttachment,
+            locationId: rawLocationID = '',
             autoPublishText,
             pollOptionA,
             pollOptionB,
@@ -900,10 +946,29 @@ app.post(
             });
         }
 
+        const locationID =
+            typeof rawLocationID === 'string' ? rawLocationID.trim() : '';
+        if (
+            typeof rawLocationID !== 'string' ||
+            (locationID && !isLocationID(locationID))
+        ) {
+            return res.status(400).json({
+                error: true,
+                message: 'Enter a numeric location ID.',
+            });
+        }
+        if (locationID && ghostPostMedia) {
+            return res.status(400).json({
+                error: true,
+                message: 'Ghost posts cannot include a location.',
+            });
+        }
+
         const params = {
             [PARAMS__REPLY_CONTROL]: replyControl,
             [PARAMS__REPLY_TO_ID]: replyToId,
         };
+        if (locationID) params[PARAMS__LOCATION_ID] = locationID;
         if (linkAttachment) {
             params[PARAMS__LINK_ATTACHMENT] = linkAttachment;
         }
@@ -987,66 +1052,57 @@ app.post(
         }
 
         if (params.media_type === MEDIA_TYPE__CAROUSEL) {
-            const createChildPromises = params.children.map((child) =>
-                axios.post(
-                    buildGraphAPIURL(
-                        `${req.session.user_id}/threads`,
-                        child,
-                        req.session.access_token
-                    ),
-                    {}
-                )
-            );
             try {
-                const createCarouselItemResponse = await Promise.all(
-                    createChildPromises
+                const responses = await Promise.all(
+                    params.children.map(async (child) =>
+                        axios.post(
+                            buildGraphAPIURL(
+                                `${req.session.user_id}/threads`,
+                                child,
+                                req.session.access_token
+                            ),
+                            {}
+                        )
+                    )
                 );
-                // Replace children with the IDs
-                params.children = createCarouselItemResponse
-                    .filter((response) => response.status === 200)
-                    .map((response) => response.data.id)
+                params.children = responses
+                    .map((response) => {
+                        if (response?.status !== 200)
+                            throw new Error('Invalid carousel item response.');
+                        return readPublishingID(response);
+                    })
                     .join(',');
-            } catch (e) {
-                console.error(e.message);
-                res.json({
+            } catch {
+                return res.status(502).json({
                     error: true,
-                    message: `Error creating child elements: ${e}`,
+                    message: 'Unable to create the carousel. Try again.',
                 });
-                return;
             }
         }
 
-        const postThreadsUrl = buildGraphAPIURL(
-            `${req.session.user_id}/threads`,
-            params,
-            req.session.access_token
-        );
         try {
+            const postThreadsUrl = buildGraphAPIURL(
+                `${req.session.user_id}/threads`,
+                params,
+                req.session.access_token
+            );
             const postResponse = await axios.post(
                 postThreadsUrl,
                 {},
                 { httpsAgent: agent }
             );
-            const id = postResponse.data.id;
-            if (
-                autoPublishText === 'on' &&
-                params.media_type === MEDIA_TYPE__TEXT
-            ) {
+            const id = readPublishingID(postResponse);
+            if (params[PARAMS__AUTO_PUBLISH_TEXT]) {
                 // If auto_publish_text is on, the returned ID is the published Threads ID.
-                return res.json({
-                    redirectUrl: `/threads/${id}`,
-                });
-            } else {
-                // Otherwise, the returned ID is the container ID.
-                return res.json({
-                    id: id,
-                });
+                return res.json({ redirectUrl: `/threads/${id}` });
             }
-        } catch (e) {
-            console.error(e.message);
-            res.json({
+            return res.json({ id });
+        } catch {
+            return res.status(502).json({
                 error: true,
-                message: `Error during upload: ${e}`,
+                message: params[PARAMS__AUTO_PUBLISH_TEXT]
+                    ? UNCONFIRMED_PUBLISHING_MESSAGE
+                    : 'Unable to create the post. Try again.',
             });
         }
     }
@@ -1065,26 +1121,30 @@ app.get(
     loggedInUserChecker,
     async (req, res) => {
         const { containerId } = req.params;
-        const getContainerStatusUrl = buildGraphAPIURL(
-            containerId,
-            {
-                [PARAMS__FIELDS]: [FIELD__STATUS, FIELD__ERROR_MESSAGE].join(
-                    ','
-                ),
-            },
-            req.session.access_token
-        );
-
+        if (!isPublishingID(containerId)) {
+            return res.status(400).json({
+                error: true,
+                message: 'Enter a numeric container ID.',
+            });
+        }
         try {
-            const queryResponse = await axios.get(getContainerStatusUrl, {
+            const getContainerStatusUrl = buildGraphAPIURL(
+                encodeURIComponent(containerId),
+                { [PARAMS__FIELDS]: FIELD__STATUS },
+                req.session.access_token
+            );
+            const { data } = await axios.get(getContainerStatusUrl, {
                 httpsAgent: agent,
             });
-            res.json(queryResponse.data);
-        } catch (e) {
-            console.error(e.message);
-            res.json({
+            if (data?.error || !PUBLISHING_STATUSES.has(data?.status)) {
+                throw new Error('Invalid container status response.');
+            }
+            return res.json({ status: data.status });
+        } catch {
+            return res.status(502).json({
                 error: true,
-                message: `Error querying container status: ${e}`,
+                message:
+                    'Unable to check the post status. Refresh this page to try again.',
             });
         }
     }
@@ -1097,27 +1157,22 @@ app.post(
     upload.array(),
     async (req, res) => {
         const { containerId } = req.body;
-        const publishThreadsUrl = buildGraphAPIURL(
-            `${req.session.user_id}/threads_publish`,
-            {
-                creation_id: containerId,
-            },
-            req.session.access_token
-        );
-
         try {
-            const postResponse = await axios.post(publishThreadsUrl, {
-                httpsAgent: agent,
-            });
-            const threadId = postResponse.data.id;
-            res.json({
-                id: threadId,
-            });
-        } catch (e) {
-            console.error(e.message);
-            res.json({
+            const publishThreadsUrl = buildGraphAPIURL(
+                `${req.session.user_id}/threads_publish`,
+                { creation_id: containerId },
+                req.session.access_token
+            );
+            const postResponse = await axios.post(
+                publishThreadsUrl,
+                {},
+                { httpsAgent: agent }
+            );
+            return res.json({ id: readPublishingID(postResponse) });
+        } catch {
+            return res.status(502).json({
                 error: true,
-                message: `Error during publishing: ${e}`,
+                message: UNCONFIRMED_PUBLISHING_MESSAGE,
             });
         }
     }
@@ -1822,6 +1877,143 @@ app.get('/debug', loggedInUserChecker, async (req, res) => {
         });
     }
 });
+
+function isLocationID(locationID) {
+    return typeof locationID === 'string' && /^[1-9]\d*$/.test(locationID);
+}
+
+const locationSearchRateLimit = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 60,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (req, res, _next, options) => {
+        res.status(options.statusCode).render('location_details', {
+            title: 'Public Location Search',
+            q: typeof req.query.q === 'string' ? req.query.q.trim() : '',
+            locationId:
+                typeof req.query.locationId === 'string'
+                    ? req.query.locationId.trim()
+                    : '',
+            error: 'Too many location requests. Wait a minute and try again.',
+        });
+    },
+});
+
+app.get('/locationDetails', (req, res) => {
+    const queryStart = req.originalUrl.indexOf('?');
+    const query = queryStart < 0 ? '' : req.originalUrl.slice(queryStart);
+    return res.redirect(`/locationSearch${query}`);
+});
+
+app.get(
+    '/locationSearch',
+    locationSearchRateLimit,
+    loggedInUserChecker,
+    async (req, res) => {
+        const { locationId = '', q = '' } = req.query;
+        const values = {
+            title: 'Public Location Search',
+            locationId: typeof locationId === 'string' ? locationId.trim() : '',
+            q: typeof q === 'string' ? q.trim() : '',
+        };
+        const locationID = values.locationId;
+        if (
+            typeof locationId !== 'string' ||
+            (locationID && !isLocationID(locationID))
+        ) {
+            return res.status(400).render('location_details', {
+                ...values,
+                error: 'Enter a numeric location ID.',
+            });
+        }
+        if (typeof q !== 'string') {
+            return res.status(400).render('location_details', {
+                ...values,
+                error: 'Enter a location name.',
+            });
+        }
+        if (!values.locationId && !values.q)
+            return res.render('location_details', values);
+        const params = {
+            [PARAMS__FIELDS]: [
+                FIELD__ID,
+                FIELD__NAME,
+                FIELD__ADDRESS,
+                FIELD__CITY,
+                FIELD__COUNTRY,
+                FIELD__LATITUDE,
+                FIELD__LONGITUDE,
+                FIELD__POSTAL_CODE,
+            ].join(','),
+        };
+        if (!values.locationId) params[PARAMS__Q] = values.q;
+        try {
+            const url = new URL(
+                buildGraphAPIURL(
+                    locationID
+                        ? encodeURIComponent(locationID)
+                        : 'location_search',
+                    params,
+                    null
+                )
+            );
+            if (
+                url.origin !== 'https://graph.threads.com' ||
+                url.username ||
+                url.password ||
+                url.hash
+            ) {
+                return res.status(502).render('location_details', {
+                    ...values,
+                    error: 'Unable to load locations. Try again.',
+                });
+            }
+            if (req.session.access_token) {
+                url.searchParams.append(
+                    PARAMS__ACCESS_TOKEN,
+                    req.session.access_token
+                );
+            }
+            const response = await axios.get(url.toString(), {
+                httpsAgent: agent,
+                maxRedirects: 0,
+            });
+            if (values.locationId) {
+                if (
+                    response.data?.id !== values.locationId ||
+                    response.data.error
+                )
+                    throw new Error('The API returned an unexpected location.');
+                return res.render('location_details', {
+                    ...values,
+                    location: response.data,
+                });
+            }
+            if (response.data?.error || !Array.isArray(response.data?.data)) {
+                throw new Error(
+                    'The API returned an invalid location search response.'
+                );
+            }
+            const locations = [];
+            for (const location of response.data.data) {
+                const rawID = location?.id;
+                const id = Number.isSafeInteger(rawID) ? String(rawID) : rawID;
+                if (!isLocationID(id) || id.trim() !== id) continue;
+                locations.push({ ...location, id });
+            }
+            if (response.data.data.length && !locations.length) {
+                throw new Error('The API returned no usable locations.');
+            }
+            return res.render('location_details', { ...values, locations });
+        } catch {
+            return res.status(502).render('location_details', {
+                ...values,
+                error: 'Unable to load locations. Try again.',
+            });
+        }
+    }
+);
 
 app.get('/keywordSearch', loggedInUserChecker, async (req, res) => {
     const { keyword, searchType = 'TOP', before, after, limit } = req.query;

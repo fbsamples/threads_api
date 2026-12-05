@@ -55,6 +55,7 @@ test('media hides and disables text attachments, restores drafts, and preserves 
     const fields = {
         'media-type': mediaType,
         'link-attachment': link,
+        'location-id': element('123'),
         'poll-attachment-button': pollButton,
         'poll-attachment-options': pollOptions,
         'attachments-list': attachments,
@@ -128,8 +129,13 @@ test('media hides and disables text attachments, restores drafts, and preserves 
     assertTextAttachments(true);
     assert.equal(pollOptions.style.display, 'block');
     assert.equal(controls['.ghost-post-media-control'].style.display, 'none');
+    const location = fields['location-id'];
+    assert.equal(location.value, '123');
+    assert.equal(location.disabled, false);
     ghost.checked = true;
     await ghost.events.change();
+    assert.equal(location.value, '');
+    assert.equal(location.disabled, true);
     assertTextAttachments(false);
     assert.equal(link.value, '');
     assert.deepEqual(
@@ -140,6 +146,8 @@ test('media hides and disables text attachments, restores drafts, and preserves 
     assert.equal(pollButton.textContent, 'Attach Poll 🗳️');
     ghost.checked = false;
     await ghost.events.change();
+    assert.equal(location.value, '');
+    assert.equal(location.disabled, false);
     assertTextAttachments(true);
 
     const html = pug.renderFile(path.join(__dirname, '../views/upload.pug'), {

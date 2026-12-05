@@ -24,41 +24,47 @@ async function queryContainerStatus() {
 
     onAsyncRequestStarting();
 
-    let jsonResponse;
+    let status;
     try {
-        let response = await fetch(`/container/status/${containerId}`);
-
-        if (response?.ok) {
-            jsonResponse = await response.json();
-        } else {
-            console.error(response);
-        }
-    } catch (e) {
-        console.error(e);
+        const response = await fetch(
+            `/container/status/${encodeURIComponent(containerId)}`
+        );
+        if (response.ok) ({ status } = await response.json());
+    } catch {
+        // Show the fixed status message below.
     } finally {
         onAsyncRequestEnded();
     }
 
-    switch (jsonResponse?.status) {
+    const errorMessage = document.getElementById('error-message');
+    errorMessage.textContent = '';
+    switch (status) {
         case 'FINISHED':
-            // Enable publishing
             document.getElementById('submit').removeAttribute('disabled');
             break;
         case 'IN_PROGRESS':
-            // Retry
             setTimeout(
                 queryContainerStatus,
                 QUERY_CONTAINER_STATUS_TIMEOUT_IN_SECONDS * 1000
             );
             break;
         case 'ERROR':
+            errorMessage.textContent = 'The post could not be processed.';
+            break;
+        case 'EXPIRED':
+            errorMessage.textContent = 'The publishing container has expired.';
+            break;
+        case 'PUBLISHED':
+            errorMessage.textContent = 'This post has already been published.';
+            break;
         default:
-            document.getElementById('error-message').textContent =
-                jsonResponse?.error_message ?? 'Unknown error';
+            status = 'Unknown';
+            errorMessage.textContent =
+                'Unable to check the post status. Refresh this page to try again.';
             break;
     }
 
-    updateView(statusDOMElement, jsonResponse?.status);
+    updateView(statusDOMElement, status);
 }
 
 function updateView(statusDOMElement, status) {

@@ -165,6 +165,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const topicTagInput = document.getElementById('topic-tag');
     const linkAttachmentInput = document.getElementById('link-attachment');
+    const locationInput = document.getElementById('location-id');
     const replyControlSelect = document.getElementById('reply-control');
     const attachmentsList = document.getElementById('attachments-list');
     const pollAttachmentOptions = document.getElementById(
@@ -173,6 +174,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (ghostPostCheckbox) {
         ghostPostCheckbox.addEventListener('change', async () => {
+            if (locationInput) {
+                locationInput.disabled = ghostPostCheckbox.checked;
+                if (ghostPostCheckbox.checked) locationInput.value = '';
+            }
             // When ghost post is checked, disable fields that are not relevant to ghost posts
             if (ghostPostCheckbox.checked) {
                 topicTagMediaControl.style.display = 'none';
