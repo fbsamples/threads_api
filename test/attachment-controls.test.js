@@ -35,6 +35,7 @@ test('media hides and disables text attachments, restores drafts, and preserves 
     const pollControl = element();
     pollControl.querySelectorAll = () => [...pollInputs, pollButton];
     const ghost = element();
+    const ai = element('on');
     const linkControl = element();
     const mediaType = element();
     const attachments = element();
@@ -53,6 +54,7 @@ test('media hides and disables text attachments, restores drafts, and preserves 
         '.reply-options-media-control': element(),
     };
     const fields = {
+        'is-made-with-ai': ai,
         'media-type': mediaType,
         'link-attachment': link,
         'location-id': element('123'),
@@ -132,9 +134,14 @@ test('media hides and disables text attachments, restores drafts, and preserves 
     const location = fields['location-id'];
     assert.equal(location.value, '123');
     assert.equal(location.disabled, false);
+    assert.equal(ai.checked, false);
+    assert.equal(ai.disabled, false);
+    ai.checked = true;
     ghost.checked = true;
     await ghost.events.change();
     assert.equal(location.value, '');
+    assert.equal(ai.checked, false);
+    assert.equal(ai.disabled, true);
     assert.equal(location.disabled, true);
     assertTextAttachments(false);
     assert.equal(link.value, '');
@@ -147,12 +154,19 @@ test('media hides and disables text attachments, restores drafts, and preserves 
     ghost.checked = false;
     await ghost.events.change();
     assert.equal(location.value, '');
+    assert.equal(ai.checked, false);
+    assert.equal(ai.disabled, false);
     assert.equal(location.disabled, false);
     assertTextAttachments(true);
 
     const html = pug.renderFile(path.join(__dirname, '../views/upload.pug'), {
         title: 'Upload',
     });
+    const checkbox = html.match(/<input[^>]*name="isMadeWithAI"[^>]*>/)?.[0];
+    assert.ok(checkbox);
+    assert.match(checkbox, /type="checkbox"/);
+    assert.match(checkbox, /value="on"/);
+    assert.doesNotMatch(checkbox, /\b(?:checked|disabled)\b/);
     assert.match(
         html,
         /<div class="poll-attachment-media-control(?: [^"]+)?"><button id="poll-attachment-button"/

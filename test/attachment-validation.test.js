@@ -98,7 +98,7 @@ async function checkError(response, status, message) {
     assert.deepEqual(await response.json(), { error: true, message });
 }
 
-test('upload validates attachments and applies location tags only to parent containers', async (t) => {
+test('upload validates attachments and applies location tags and AI disclosure only to parent containers', async (t) => {
     const calls = [];
     const locationID = '9007199254740993123';
     const { request } = await startApp(t, {
@@ -164,6 +164,8 @@ test('upload validates attachments and applies location tags only to parent cont
         );
     }
     assert.equal(calls.length, 5);
+    for (const target of calls)
+        assert.equal(target.searchParams.has('is_made_with_ai'), false);
     assert.equal(calls[0].searchParams.has('location_id'), false);
     for (const index of [0, 1, 3, 4]) {
         assert.equal(calls[index].searchParams.has('link_attachment'), false);
@@ -206,7 +208,10 @@ test('upload validates attachments and applies location tags only to parent cont
             '/upload',
             uploadForm({
                 ...mediaSet(count, mode),
-                ...(mode === 'mixed' && { locationId: locationID }),
+                ...(mode === 'mixed' && {
+                    locationId: locationID,
+                    isMadeWithAI: 'on',
+                }),
             })
         );
         assert.equal(response.status, 200);
@@ -216,6 +221,7 @@ test('upload validates attachments and applies location tags only to parent cont
         const fields = mediaSet(count, mode);
         for (const [index, child] of batch.slice(0, -1).entries()) {
             assert.equal(child.searchParams.get('is_carousel_item'), 'true');
+            assert.equal(child.searchParams.has('is_made_with_ai'), false);
             assert.equal(child.searchParams.has('location_id'), false);
             assert.equal(
                 child.searchParams.get('media_type'),
@@ -227,6 +233,10 @@ test('upload validates attachments and applies location tags only to parent cont
             );
         }
         assert.equal(batch.at(-1).searchParams.get('media_type'), 'CAROUSEL');
+        assert.equal(
+            batch.at(-1).searchParams.get('is_made_with_ai'),
+            mode === 'mixed' ? 'true' : null
+        );
         assert.equal(
             batch.at(-1).searchParams.get('location_id'),
             mode === 'mixed' ? locationID : null
@@ -464,6 +474,92 @@ test('upload validates attachments and applies location tags only to parent cont
         assert.equal(target.searchParams.get('fields'), 'status');
     }
     assert.deepEqual(logs, []);
+
+    const disclosedCalls = [];
+    let disclosureReads = 0;
+    const { request: disclose } = await startApp(t, {
+        get: async () => {
+            disclosureReads++;
+            assert.fail('Unexpected Graph read.');
+        },
+        post: async (url) => {
+            disclosedCalls.push({ target: new URL(url) });
+            return { status: 200, data: { id: '999' } };
+        },
+    });
+    const invalidMessage =
+        'Check the AI-Generated Content option and try again.';
+    const repeated = uploadForm({ isMadeWithAI: 'on' });
+    repeated.append('isMadeWithAI', 'on');
+    for (const body of [
+        repeated,
+        uploadForm({ 'isMadeWithAI[value]': 'on' }),
+        uploadForm({ isMadeWithAI: 'true' }),
+    ]) {
+        await checkError(await disclose('/upload', body), 400, invalidMessage);
+    }
+    await checkError(
+        await disclose(
+            '/upload',
+            uploadForm({ ghostPostMedia: 'true', isMadeWithAI: 'on' })
+        ),
+        400,
+        'Ghost posts cannot request an AI info label.'
+    );
+    assert.equal(disclosedCalls.length, 0);
+    assert.equal(disclosureReads, 0);
+
+    for (const [mediaType, attachments] of [
+        ['TEXT', {}],
+        ['IMAGE', media],
+        ['VIDEO', mediaSet(1, 'Video')],
+    ]) {
+        const before = disclosedCalls.length;
+        const response = await disclose(
+            '/upload',
+            uploadForm({ ...attachments, isMadeWithAI: 'on' })
+        );
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { id: '999' });
+        assert.equal(disclosedCalls.length, before + 1);
+        const { target } = disclosedCalls.at(-1);
+        assert.equal(target.pathname, '/456/threads');
+        assert.equal(target.searchParams.get('media_type'), mediaType);
+        assert.equal(target.searchParams.get('is_made_with_ai'), 'true');
+    }
+    const disclosedPublish = await disclose(
+        '/publish',
+        uploadForm({ containerId: '999' })
+    );
+    assert.equal(disclosedPublish.status, 200);
+    assert.deepEqual(await disclosedPublish.json(), { id: '999' });
+    assert.equal(disclosedCalls.length, 4);
+    const { target: disclosedPublishTarget } = disclosedCalls.at(-1);
+    assert.equal(disclosedPublishTarget.pathname, '/456/threads_publish');
+    assert.equal(disclosedPublishTarget.searchParams.get('creation_id'), '999');
+    assert.equal(
+        disclosedPublishTarget.searchParams.has('is_made_with_ai'),
+        false
+    );
+
+    const beforeAutoPublish = disclosedCalls.length;
+    const autoPublished = await disclose(
+        '/upload',
+        uploadForm({ autoPublishText: 'on', isMadeWithAI: 'on' })
+    );
+    assert.equal(autoPublished.status, 200);
+    assert.deepEqual(await autoPublished.json(), {
+        redirectUrl: '/threads/999',
+    });
+    assert.equal(disclosedCalls.length, beforeAutoPublish + 1);
+    const { target: autoPublishTarget } = disclosedCalls.at(-1);
+    assert.equal(autoPublishTarget.pathname, '/456/threads');
+    assert.equal(autoPublishTarget.searchParams.get('media_type'), 'TEXT');
+    assert.equal(
+        autoPublishTarget.searchParams.get('auto_publish_text'),
+        'true'
+    );
+    assert.equal(autoPublishTarget.searchParams.get('is_made_with_ai'), 'true');
 });
 
 test('browser rejects incompatible media attachments before submitting', () => {
