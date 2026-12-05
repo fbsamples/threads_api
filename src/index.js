@@ -1304,14 +1304,31 @@ app.get(
             postLoaded = true;
             if (/^\d+$/.test(threadId)) {
                 try {
-                    const locationUrl = buildGraphAPIURL(
-                        threadId,
-                        { [PARAMS__FIELDS]: FIELD__LOCATION_ID },
-                        req.session.access_token
+                    const locationUrl = new URL(
+                        buildGraphAPIURL(
+                            encodeURIComponent(threadId),
+                            { [PARAMS__FIELDS]: FIELD__LOCATION_ID },
+                            null
+                        )
                     );
-                    const locationResponse = await axios.get(locationUrl, {
-                        httpsAgent: agent,
-                    });
+                    if (
+                        locationUrl.origin !== 'https://graph.threads.com' ||
+                        locationUrl.username ||
+                        locationUrl.password ||
+                        locationUrl.hash
+                    ) {
+                        throw new Error('Invalid post location request URL.');
+                    }
+                    if (req.session.access_token) {
+                        locationUrl.searchParams.append(
+                            PARAMS__ACCESS_TOKEN,
+                            req.session.access_token
+                        );
+                    }
+                    const locationResponse = await axios.get(
+                        locationUrl.toString(),
+                        { httpsAgent: agent, maxRedirects: 0 }
+                    );
                     data.location_id = locationResponse.data?.location_id;
                 } catch {
                     data.location_id = undefined;
