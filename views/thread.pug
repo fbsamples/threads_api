@@ -44,6 +44,11 @@ block content
                         tr
                             td Topic Tag
                             td=topic_tag
+                    if typeof location_id === 'string' && /^[1-9]\d*$/.test(location_id)
+                        tr
+                            td Location ID
+                            td
+                                a(href=`/locationSearch?locationId=${encodeURIComponent(location_id)}`)=location_id
                     if hasDisplayValue(media_type)
                         tr
                             td Media Type

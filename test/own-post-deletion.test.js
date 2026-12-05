@@ -276,8 +276,12 @@ test('owned detail shows Delete after Quote and Repost and reuses the existing g
     const reads = [];
     const readConfigs = [];
     api.get = async (url, config) => {
-        reads.push(new URL(url));
+        const read = new URL(url);
+        reads.push(read);
         readConfigs.push(config);
+        if (read.searchParams.get('fields') === 'location_id') {
+            return { data: {} };
+        }
         return get(url, config);
     };
     const remove = api.delete;
@@ -288,9 +292,10 @@ test('owned detail shows Delete after Quote and Repost and reuses the existing g
     };
     const request = await startApp(t, api);
     const html = await (await request('/threads/123')).text();
+    assert.equal(reads[1].searchParams.get('fields'), 'location_id');
     assert.deepEqual(
         readConfigs.map((config) => config.maxRedirects),
-        [undefined, 0, 0, 0]
+        [undefined, undefined, 0, 0, 0]
     );
     const quotePosition = html.indexOf('<td>Quote</td>');
     const repostPosition = html.indexOf('<td>Repost</td>');
