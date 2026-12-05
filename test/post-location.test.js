@@ -65,6 +65,7 @@ test('post location IDs link to location details while poll and ghost fields kee
     const calls = [];
     let locationId = '345';
     let locationUnavailable = false;
+    let locationConfig;
     const request = await startApp(t, async (url, options) => {
         const apiUrl = new URL(url);
         calls.push(apiUrl);
@@ -84,6 +85,7 @@ test('post location IDs link to location details while poll and ghost fields kee
         if (apiUrl.pathname === '/345')
             return { data: { id: '345', name: 'Example Location' } };
         if (apiUrl.searchParams.get('fields') === 'location_id') {
+            locationConfig = options;
             if (locationUnavailable)
                 throw new Error('Optional location field unavailable.');
             return { data: { location_id: locationId } };
@@ -102,8 +104,11 @@ test('post location IDs link to location details while poll and ghost fields kee
     assert.ok(
         !calls[0].searchParams.get('fields').split(',').includes('location_id')
     );
+    assert.equal(calls[1].origin, 'https://graph.threads.com');
     assert.equal(calls[1].pathname, '/123');
     assert.equal(calls[1].searchParams.get('fields'), 'location_id');
+    assert.equal(calls[1].searchParams.get('access_token'), 'test-token');
+    assert.equal(locationConfig.maxRedirects, 0);
     assert.match(
         html,
         /<td>Location ID<\/td><td><a href="\/locationSearch\?locationId=345">345<\/a>/
@@ -157,12 +162,16 @@ test('failed primary loads and signed-out requests never perform an optional loc
             response: { data: { error: { message: 'Post unavailable.' } } },
         };
     });
+    let signedOutCalls = 0;
     const signedOut = await startApp(
         t,
-        () => assert.fail('Unexpected API request'),
+        () => {
+            signedOutCalls++;
+        },
         false
     );
     assert.equal((await signedOut('/threads/123')).status, 302);
+    assert.equal(signedOutCalls, 0);
     const html = await (await request('/threads/123')).text();
     assert.equal(calls, 1);
     assert.doesNotMatch(html, /locationId=/);

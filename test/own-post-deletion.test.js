@@ -295,7 +295,7 @@ test('owned detail shows Delete after Quote and Repost and reuses the existing g
     assert.equal(reads[1].searchParams.get('fields'), 'location_id');
     assert.deepEqual(
         readConfigs.map((config) => config.maxRedirects),
-        [undefined, undefined, 0, 0, 0]
+        [undefined, 0, 0, 0, 0]
     );
     const quotePosition = html.indexOf('<td>Quote</td>');
     const repostPosition = html.indexOf('<td>Repost</td>');
