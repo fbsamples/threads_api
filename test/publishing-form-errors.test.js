@@ -75,8 +75,7 @@ test('publishing forms display server error messages, safely fall back, and keep
         {
             ok: true,
             payload: { error: true, message: 'synthetic-private-marker' },
-            expected:
-                'Unable to submit the form. Check the post options and try again.',
+            expected: 'The server returned an unexpected response.',
         },
         {
             ok: true,

@@ -173,9 +173,7 @@ async function processFormAsync(urlGenerator) {
                 unconfirmed = true;
                 showUnconfirmedPublish();
             } else if (response.ok) {
-                alert(
-                    'Unable to submit the form. Check the post options and try again.'
-                );
+                alert('The server returned an unexpected response.');
             } else {
                 alert(
                     typeof data?.message === 'string' && data.message.trim()
