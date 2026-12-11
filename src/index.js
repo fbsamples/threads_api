@@ -35,6 +35,7 @@ const FIELD__APP_SCOPED_USER_ID = 'user_id';
 const FIELD__CITY = 'city';
 const FIELD__CLICKS = 'clicks';
 const FIELD__COUNTRY = 'country';
+const FIELD__CROSSRESHARE_TO_IG_STATUS = 'crossreshare_to_ig_status';
 const FIELD__EXPIRES_AT = 'expires_at';
 const FIELD__FOLLOWERS_COUNT = 'followers_count';
 const FIELD__HIDE_STATUS = 'hide_status';
@@ -100,6 +101,8 @@ const PARAMS__AUTO_PUBLISH_TEXT = 'auto_publish_text';
 const PARAMS__BEFORE = 'before';
 const PARAMS__CLIENT_ID = 'client_id';
 const PARAMS__CONFIG = 'config';
+const PARAMS__CROSSRESHARE_TO_IG = 'crossreshare_to_ig';
+const PARAMS__CROSSRESHARE_TO_IG_DARK_MODE = 'crossreshare_to_ig_dark_mode';
 const PARAMS__DELETE_CONFIG = 'delete_config';
 const PARAMS__DELETE_QUOTA_USAGE = 'delete_quota_usage';
 const PARAMS__FIELDS = 'fields';
@@ -169,6 +172,7 @@ let initial_user_id = INITIAL_USER_ID;
 const SCOPES = [
     'threads_basic',
     'threads_content_publish',
+    'threads_share_to_instagram',
     'threads_manage_insights',
     'threads_manage_replies',
     'threads_read_replies',
@@ -862,6 +866,7 @@ app.post(
             spoilerMedia,
             ghostPostMedia,
             isMadeWithAI,
+            instagramStoryMode = 'off',
         } = req.body;
 
         const pollOptions = [
@@ -981,12 +986,30 @@ app.post(
             });
         }
 
+        if (!['off', 'light', 'dark'].includes(instagramStoryMode)) {
+            return res.status(400).json({
+                error: true,
+                message: 'Choose Off, Light, or Dark for Instagram Stories.',
+            });
+        }
+        if (instagramStoryMode !== 'off' && ghostPostMedia) {
+            return res.status(400).json({
+                error: true,
+                message: 'Ghost posts cannot be shared to Instagram Stories.',
+            });
+        }
         const params = {
             [PARAMS__REPLY_CONTROL]: replyControl,
             [PARAMS__REPLY_TO_ID]: replyToId,
         };
         if (locationID) params[PARAMS__LOCATION_ID] = locationID;
         if (discloseAI) params[PARAMS__IS_MADE_WITH_AI] = true;
+        if (instagramStoryMode !== 'off') {
+            params[PARAMS__CROSSRESHARE_TO_IG] = true;
+        }
+        if (instagramStoryMode === 'dark') {
+            params[PARAMS__CROSSRESHARE_TO_IG_DARK_MODE] = true;
+        }
         if (linkAttachment) {
             params[PARAMS__LINK_ATTACHMENT] = linkAttachment;
         }
@@ -1111,6 +1134,11 @@ app.post(
             );
             const id = readPublishingID(postResponse);
             if (params[PARAMS__AUTO_PUBLISH_TEXT]) {
+                if (instagramStoryMode !== 'off') {
+                    return res.json(
+                        storyPublishingResult(id, postResponse.data)
+                    );
+                }
                 // If auto_publish_text is on, the returned ID is the published Threads ID.
                 return res.json({ redirectUrl: `/threads/${id}` });
             }
@@ -1130,6 +1158,7 @@ app.get('/publish/:containerId', loggedInUserChecker, async (req, res) => {
     const containerId = req.params.containerId;
     res.render('publish', {
         containerId,
+        shareToStory: req.query.story === '1',
         title: 'Publish',
     });
 });
@@ -1175,6 +1204,12 @@ app.post(
     upload.array(),
     async (req, res) => {
         const { containerId } = req.body;
+        if (!isPublishingID(containerId)) {
+            return res.status(400).json({
+                error: true,
+                message: 'Enter a numeric container ID.',
+            });
+        }
         try {
             const publishThreadsUrl = buildGraphAPIURL(
                 `${req.session.user_id}/threads_publish`,
@@ -1186,7 +1221,19 @@ app.post(
                 {},
                 { httpsAgent: agent }
             );
-            return res.json({ id: readPublishingID(postResponse) });
+            const threadId = readPublishingID(postResponse);
+            const storyStatus =
+                postResponse.data[FIELD__CROSSRESHARE_TO_IG_STATUS];
+            if (
+                req.body.story === '1' ||
+                storyStatus === 'SUCCESS' ||
+                storyStatus === 'FAILED'
+            ) {
+                return res.json(
+                    storyPublishingResult(threadId, postResponse.data)
+                );
+            }
+            return res.json({ id: threadId });
         } catch {
             return res.status(502).json({
                 error: true,
@@ -1195,6 +1242,15 @@ app.post(
         }
     }
 );
+
+function storyPublishingResult(id, data) {
+    const status = data[FIELD__CROSSRESHARE_TO_IG_STATUS];
+    return {
+        id,
+        storyStatus:
+            status === 'SUCCESS' || status === 'FAILED' ? status : 'UNKNOWN',
+    };
+}
 
 function hasDisplayValue(value) {
     if (value === null || value === undefined) return false;

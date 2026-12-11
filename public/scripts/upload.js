@@ -53,6 +53,8 @@ async function updateMediaType(attachmentsCount, attachmentListElem) {
     const autoPublishTextMediaControl = document.querySelector(
         '.auto-publish-text-media-control'
     );
+    const autoPublishText = document.getElementById('autoPublishText');
+    if (autoPublishText) autoPublishText.disabled = attachmentsCount > 0;
 
     let mediaTypeDesc;
     if (attachmentsCount === 0) {
@@ -163,6 +165,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         '.reply-options-media-control'
     );
 
+    const instagramStoryMode = document.getElementById('instagram-story-mode');
     const topicTagInput = document.getElementById('topic-tag');
     const linkAttachmentInput = document.getElementById('link-attachment');
     const locationInput = document.getElementById('location-id');
@@ -185,6 +188,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
             // When ghost post is checked, disable fields that are not relevant to ghost posts
             if (ghostPostCheckbox.checked) {
+                if (instagramStoryMode) {
+                    instagramStoryMode.value = 'off';
+                    instagramStoryMode.disabled = true;
+                }
                 topicTagMediaControl.style.display = 'none';
                 linkAttachmentMediaControl.style.display = 'none';
                 attachPollButton.style.display = 'none';
@@ -207,6 +214,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
                 await updateMediaType(0, null);
             } else {
+                if (instagramStoryMode) instagramStoryMode.disabled = false;
                 // When the checkbox is unchecked, enable all fields
                 topicTagMediaControl.style.display = 'block';
                 linkAttachmentMediaControl.style.display = 'block';
