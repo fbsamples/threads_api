@@ -24,7 +24,6 @@ const textParser = require('../public/scripts/text-parser.js');
 const spoilerMarker = '**spoiler**';
 const app = express();
 const upload = multer();
-const instagramStoryStates = new Map();
 
 const DEFAULT_THREADS_QUERY_LIMIT = 10;
 const MAX_MEDIA_ATTACHMENTS = 20;
@@ -1134,21 +1133,12 @@ app.post(
                 { httpsAgent: agent }
             );
             const id = readPublishingID(postResponse);
-            if (instagramStoryMode !== 'off') {
-                if (params[PARAMS__AUTO_PUBLISH_TEXT]) {
-                    saveInstagramStoryReceipt(req, id, postResponse.data);
-                    return res.json({
-                        redirectUrl: `/instagramStoryResult/${id}`,
-                    });
-                }
-                const state = getInstagramStoryState(req);
-                state.containers.set(id, true);
-                if (state.containers.size > 20)
-                    state.containers.delete(
-                        state.containers.keys().next().value
-                    );
-            }
             if (params[PARAMS__AUTO_PUBLISH_TEXT]) {
+                if (instagramStoryMode !== 'off') {
+                    return res.json(
+                        storyPublishingResult(id, postResponse.data)
+                    );
+                }
                 // If auto_publish_text is on, the returned ID is the published Threads ID.
                 return res.json({ redirectUrl: `/threads/${id}` });
             }
@@ -1168,6 +1158,7 @@ app.get('/publish/:containerId', loggedInUserChecker, async (req, res) => {
     const containerId = req.params.containerId;
     res.render('publish', {
         containerId,
+        shareToStory: req.query.story === '1',
         title: 'Publish',
     });
 });
@@ -1231,13 +1222,16 @@ app.post(
                 { httpsAgent: agent }
             );
             const threadId = readPublishingID(postResponse);
-            const state = getInstagramStoryState(req);
-            if (state.containers.has(containerId)) {
-                state.containers.delete(containerId);
-                saveInstagramStoryReceipt(req, threadId, postResponse.data);
-                return res.json({
-                    redirectUrl: `/instagramStoryResult/${threadId}`,
-                });
+            const storyStatus =
+                postResponse.data[FIELD__CROSSRESHARE_TO_IG_STATUS];
+            if (
+                req.body.story === '1' ||
+                storyStatus === 'SUCCESS' ||
+                storyStatus === 'FAILED'
+            ) {
+                return res.json(
+                    storyPublishingResult(threadId, postResponse.data)
+                );
             }
             return res.json({ id: threadId });
         } catch {
@@ -1249,70 +1243,14 @@ app.post(
     }
 );
 
-function getInstagramStoryState(req) {
-    const now = Date.now();
-    for (const [key, state] of instagramStoryStates) {
-        if (state.expiresAt <= now) instagramStoryStates.delete(key);
-    }
-    const key = `${req.sessionID}:${req.session.user_id}`;
-    let state = instagramStoryStates.get(key);
-    if (!state) {
-        if (instagramStoryStates.size >= 100) {
-            instagramStoryStates.delete(
-                instagramStoryStates.keys().next().value
-            );
-        }
-        state = { containers: new Map(), receipts: new Map() };
-        instagramStoryStates.set(key, state);
-    }
-    state.expiresAt = now + (req.session.cookie.maxAge ?? 6000000);
-    return state;
+function storyPublishingResult(id, data) {
+    const status = data[FIELD__CROSSRESHARE_TO_IG_STATUS];
+    return {
+        id,
+        storyStatus:
+            status === 'SUCCESS' || status === 'FAILED' ? status : 'UNKNOWN',
+    };
 }
-
-function saveInstagramStoryReceipt(req, postID, data) {
-    const status = data?.[FIELD__CROSSRESHARE_TO_IG_STATUS];
-    const state = getInstagramStoryState(req);
-    state.receipts.set(postID, {
-        postID,
-        status: ['SUCCESS', 'FAILED'].includes(status) ? status : 'UNKNOWN',
-    });
-    if (state.receipts.size > 20)
-        state.receipts.delete(state.receipts.keys().next().value);
-}
-
-const instagramStoryResultRateLimit = rateLimit({
-    windowMs: 60 * 1000,
-    limit: 60,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    handler: (_req, res, _next, options) => {
-        res.status(options.statusCode).render('error', {
-            title: 'Publishing Result',
-            error: 'Too many publishing result requests. Wait a minute and try again.',
-        });
-    },
-});
-
-app.get(
-    '/instagramStoryResult/:postID',
-    instagramStoryResultRateLimit,
-    loggedInUserChecker,
-    (req, res) => {
-        const receipt = getInstagramStoryState(req).receipts.get(
-            req.params.postID
-        );
-        if (!receipt) {
-            return res.status(404).render('error', {
-                title: 'Publishing Result',
-                error: 'This publishing result is not available.',
-            });
-        }
-        return res.render('instagram_story_result', {
-            title: 'Publishing Result',
-            ...receipt,
-        });
-    }
-);
 
 function hasDisplayValue(value) {
     if (value === null || value === undefined) return false;

@@ -5,6 +5,7 @@ block head
     link(rel='stylesheet' href='/css/upload.css')
 
 block content
+    include instagram_story_result.pug
     if (replyToId !== undefined)
         p.upload-reply-context
             if typeof replyToId === 'string' && /^[1-9]\d*$/.test(replyToId)

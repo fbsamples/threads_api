@@ -71,7 +71,50 @@ test('publishing forms display server error messages, safely fall back, and keep
             expected: 'Enter a numeric container ID.',
             retry: true,
         },
-        { ok: true, payload: { id: '123' }, destination: '/threads/123' },
+        { ok: true, payload: { id: '123' }, destination: '/publish/123' },
+        {
+            ok: true,
+            story: true,
+            payload: { id: '123' },
+            destination: '/publish/123?story=1',
+        },
+        {
+            action: '/publish',
+            ok: true,
+            payload: { id: '123' },
+            destination: '/threads/123',
+        },
+        {
+            action: '/publish',
+            story: true,
+            ok: true,
+            payload: { id: '456', storyStatus: 'UNKNOWN' },
+            inline: 'Sharing to Instagram Stories could not be confirmed.',
+        },
+        {
+            autoPublish: true,
+            story: true,
+            ok: true,
+            payload: { id: '456', storyStatus: 'SUCCESS' },
+            inline: 'The post was shared to Instagram Stories.',
+        },
+        {
+            autoPublish: true,
+            ok: true,
+            payload: { id: '456' },
+            unconfirmed: true,
+        },
+        {
+            action: '/publish',
+            story: true,
+            ok: true,
+            payload: {
+                id: '456',
+                storyStatus: 'FAILED',
+                redirectUrl: '/threads/456',
+            },
+            unconfirmed: true,
+        },
         {
             ok: true,
             payload: { error: true, message: 'synthetic-private-marker' },
@@ -79,6 +122,7 @@ test('publishing forms display server error messages, safely fall back, and keep
         },
         {
             ok: true,
+            autoPublish: true,
             payload: { redirectUrl: '/threads/456' },
             destination: '/threads/456',
         },
@@ -91,7 +135,16 @@ test('publishing forms display server error messages, safely fall back, and keep
         const button = { disabled: false };
         const uncertaintyMessage = { textContent: '' };
         const overlay = { style: { display: 'none' } };
+        const result = {
+            hidden: true,
+            focus() {
+                this.focused = true;
+            },
+        };
+        const resultStatus = {};
+        const resultLink = {};
         const form = {
+            style: {},
             addEventListener(name, callback) {
                 assert.equal(name, 'submit');
                 submit = callback;
@@ -106,6 +159,11 @@ test('publishing forms display server error messages, safely fall back, and keep
             constructor() {
                 super();
                 if (scenario.autoPublish) this.set('autoPublishText', 'on');
+                if (scenario.story)
+                    this.set(
+                        action === '/publish' ? 'story' : 'instagramStoryMode',
+                        action === '/publish' ? '1' : 'dark'
+                    );
                 if (scenario.media) this.set('attachmentType[]', 'Image');
             }
         };
@@ -123,6 +181,9 @@ test('publishing forms display server error messages, safely fall back, and keep
                         submit: button,
                         loadingOverlay: overlay,
                         'publish-uncertainty': uncertaintyMessage,
+                        'story-result': result,
+                        'story-result-status': resultStatus,
+                        'story-result-link': resultLink,
                     }[id];
                 },
                 querySelector(selector) {
@@ -170,7 +231,10 @@ test('publishing forms display server error messages, safely fall back, and keep
             },
         });
         await vm.runInContext(
-            source + '\nprocessFormAsync(id => `/threads/${id}`);',
+            source +
+                `\nprocessFormAsync(id => \`/${
+                    action === '/upload' ? 'publish' : 'threads'
+                }/\${id}\`);`,
             context
         );
         assert.equal(typeof submit, 'function');
@@ -213,7 +277,15 @@ test('publishing forms display server error messages, safely fall back, and keep
                 'An unconfirmed post is not submitted again.'
             );
             assert.equal(uncertaintyMessage.textContent, unconfirmed);
-        } else if (scenario.ok && !scenario.payload?.error) {
+        } else if (scenario.inline) {
+            assert.equal(result.hidden, false);
+            assert.equal(result.focused, true);
+            assert.equal(resultStatus.textContent, scenario.inline);
+            assert.equal(resultLink.href, '/threads/456');
+            assert.equal(window.location.href, '');
+            await submit({ target: form, preventDefault() {} });
+            assert.equal(calls, 1);
+        } else if (scenario.destination) {
             assert.deepEqual(alerts, []);
             assert.equal(window.location.href, scenario.destination);
             await submit({ target: form, preventDefault() {} });
@@ -226,7 +298,10 @@ test('publishing forms display server error messages, safely fall back, and keep
             if (scenario.retry) {
                 await submit({ target: form, preventDefault() {} });
                 assert.equal(calls, 2);
-                assert.equal(window.location.href, '/threads/123');
+                assert.equal(
+                    window.location.href,
+                    action === '/upload' ? '/publish/123' : '/threads/123'
+                );
             }
         }
     }

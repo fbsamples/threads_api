@@ -123,17 +123,22 @@ async function processFormAsync(urlGenerator) {
         if (!isFormDataValid(formData)) return;
 
         const action = form.getAttribute('action');
-        const publishesPost =
-            action === '/publish' ||
-            (action === '/upload' &&
-                !formData.has('attachmentType[]') &&
-                formData.get('autoPublishText') === 'on');
+        const manualPublish = action === '/publish';
+        const autoPublish =
+            action === '/upload' &&
+            !formData.has('attachmentType[]') &&
+            formData.get('autoPublishText') === 'on';
+        const publishesPost = manualPublish || autoPublish;
+        const wantsStory = manualPublish
+            ? formData.get('story') === '1'
+            : ['light', 'dark'].includes(formData.get('instagramStoryMode'));
         submitting = true;
         button.disabled = true;
         onAsyncRequestStarting();
 
         let destination;
         let unconfirmed = false;
+        let resultShown = false;
         try {
             const response = await fetch(action, {
                 method: 'POST',
@@ -146,20 +151,52 @@ async function processFormAsync(urlGenerator) {
                 body: formData,
             });
             const data = await response.json().catch(() => null);
+            const keys = data && Object.keys(data);
+            const validID =
+                typeof data?.id === 'string' && /^[1-9]\d*$/.test(data.id);
+            const storyMessages = {
+                SUCCESS: 'The post was shared to Instagram Stories.',
+                FAILED: 'Sharing to Instagram Stories failed.',
+                UNKNOWN: 'Sharing to Instagram Stories could not be confirmed.',
+            };
             if (
                 response.ok &&
-                !data?.error &&
-                typeof data?.id === 'string' &&
-                /^[1-9]\d*$/.test(data.id)
+                publishesPost &&
+                (wantsStory || manualPublish) &&
+                keys?.length === 2 &&
+                validID &&
+                typeof data.storyStatus === 'string' &&
+                Object.hasOwn(storyMessages, data.storyStatus)
             ) {
-                destination = urlGenerator(data.id);
+                const result = document.getElementById('story-result');
+                document.getElementById('story-result-status').textContent =
+                    storyMessages[data.storyStatus];
+                document.getElementById(
+                    'story-result-link'
+                ).href = `/threads/${data.id}`;
+                (
+                    document.getElementById('publish-controls') ?? form
+                ).style.display = 'none';
+                result.hidden = false;
+                resultShown = true;
+                result.focus();
+                return;
             } else if (
                 response.ok &&
-                !data?.error &&
-                typeof data?.redirectUrl === 'string' &&
-                /^\/(?:threads|instagramStoryResult)\/[1-9]\d*$/.test(
-                    data.redirectUrl
-                )
+                !autoPublish &&
+                (!manualPublish || !wantsStory) &&
+                keys?.length === 1 &&
+                validID
+            ) {
+                destination = urlGenerator(data.id);
+                if (!manualPublish && wantsStory) destination += '?story=1';
+            } else if (
+                response.ok &&
+                autoPublish &&
+                !wantsStory &&
+                keys?.length === 1 &&
+                typeof data.redirectUrl === 'string' &&
+                /^\/threads\/[1-9]\d*$/.test(data.redirectUrl)
             ) {
                 destination = data.redirectUrl;
             } else if (
@@ -190,7 +227,7 @@ async function processFormAsync(urlGenerator) {
             }
         } finally {
             onAsyncRequestEnded();
-            if (!destination && !unconfirmed) {
+            if (!destination && !unconfirmed && !resultShown) {
                 submitting = false;
                 button.disabled = false;
             }
