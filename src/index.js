@@ -24,6 +24,7 @@ const textParser = require('../public/scripts/text-parser.js');
 const spoilerMarker = '**spoiler**';
 const app = express();
 const upload = multer();
+const publishingAgent = new https.Agent({ rejectUnauthorized: true });
 
 const DEFAULT_THREADS_QUERY_LIMIT = 10;
 const MAX_MEDIA_ATTACHMENTS = 20;
@@ -1092,18 +1093,21 @@ app.post(
             params[PARAMS__AUTO_PUBLISH_TEXT] = true;
         }
 
+        const shareToStory = instagramStoryMode !== 'off';
         if (params.media_type === MEDIA_TYPE__CAROUSEL) {
             try {
                 const responses = await Promise.all(
                     params.children.map(async (child) =>
-                        axios.post(
-                            buildGraphAPIURL(
-                                `${req.session.user_id}/threads`,
-                                child,
-                                req.session.access_token
-                            ),
-                            {}
-                        )
+                        shareToStory
+                            ? postPublishingRequest(req, 'threads', child)
+                            : axios.post(
+                                  buildGraphAPIURL(
+                                      `${req.session.user_id}/threads`,
+                                      child,
+                                      req.session.access_token
+                                  ),
+                                  {}
+                              )
                     )
                 );
                 params.children = responses
@@ -1122,16 +1126,17 @@ app.post(
         }
 
         try {
-            const postThreadsUrl = buildGraphAPIURL(
-                `${req.session.user_id}/threads`,
-                params,
-                req.session.access_token
-            );
-            const postResponse = await axios.post(
-                postThreadsUrl,
-                {},
-                { httpsAgent: agent }
-            );
+            const postResponse = shareToStory
+                ? await postPublishingRequest(req, 'threads', params)
+                : await axios.post(
+                      buildGraphAPIURL(
+                          `${req.session.user_id}/threads`,
+                          params,
+                          req.session.access_token
+                      ),
+                      {},
+                      { httpsAgent: agent }
+                  );
             const id = readPublishingID(postResponse);
             if (params[PARAMS__AUTO_PUBLISH_TEXT]) {
                 if (instagramStoryMode !== 'off') {
@@ -1211,15 +1216,13 @@ app.post(
             });
         }
         try {
-            const publishThreadsUrl = buildGraphAPIURL(
-                `${req.session.user_id}/threads_publish`,
-                { creation_id: containerId },
-                req.session.access_token
-            );
-            const postResponse = await axios.post(
-                publishThreadsUrl,
-                {},
-                { httpsAgent: agent }
+            // A container can share to Stories even without the local display marker.
+            const postResponse = await postPublishingRequest(
+                req,
+                'threads_publish',
+                {
+                    creation_id: containerId,
+                }
             );
             const threadId = readPublishingID(postResponse);
             const storyStatus =
@@ -1242,6 +1245,29 @@ app.post(
         }
     }
 );
+
+function postPublishingRequest(req, endpoint, params) {
+    const path = `${encodeURIComponent(req.session.user_id)}/${endpoint}`;
+    const url = new URL(buildGraphAPIURL(path, params));
+    if (
+        url.origin !== 'https://graph.threads.com' ||
+        url.username ||
+        url.password ||
+        url.hash
+    ) {
+        throw new Error('Unexpected publishing destination.');
+    }
+    url.searchParams.set(PARAMS__ACCESS_TOKEN, req.session.access_token);
+    return axios.post(
+        url.toString(),
+        {},
+        {
+            httpsAgent: publishingAgent,
+            maxRedirects: 0,
+            timeout: 30000,
+        }
+    );
+}
 
 function storyPublishingResult(id, data) {
     const status = data[FIELD__CROSSRESHARE_TO_IG_STATUS];

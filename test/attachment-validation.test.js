@@ -378,7 +378,7 @@ test('upload validates attachments and applies location tags and AI disclosure o
     assert.equal(Object.prototype.toString.call(body), '[object Object]');
     assert.deepEqual(Object.keys(body), []);
     assert.ok(config?.httpsAgent instanceof https.Agent);
-    assert.equal(config.httpsAgent, taggedCalls[0].config.httpsAgent);
+    assertPublishingTransport(publishTarget, config);
     assert.equal(publishTarget.pathname, '/456/threads_publish');
     assert.equal(publishTarget.searchParams.get('creation_id'), '999');
     assert.equal(publishTarget.searchParams.has('location_id'), false);
@@ -435,7 +435,7 @@ test('upload validates attachments and applies location tags and AI disclosure o
         assert.equal(last.target.pathname, '/456/threads_publish');
         assert.equal(last.target.searchParams.get('creation_id'), '999');
         assert.deepEqual(Object.keys(last.body), []);
-        assert.equal(last.config.httpsAgent, taggedCalls[0].config.httpsAgent);
+        assertPublishingTransport(last.target, last.config);
         assert.equal(statusReads.length, 0);
     }
 
@@ -564,14 +564,16 @@ test('upload validates attachments and applies location tags and AI disclosure o
     assert.equal(autoPublishTarget.searchParams.get('is_made_with_ai'), 'true');
 
     const storyCalls = [];
+    const storyOptions = [];
     let reads = 0;
     const stories = await startApp(t, {
         get() {
             reads++;
             throw new Error('Unexpected read.');
         },
-        post: async (url) => {
+        post: async (url, _body, options) => {
             storyCalls.push(new URL(url));
+            storyOptions.push(options);
             return { status: 200, data: { id: '999' } };
         },
     });
@@ -615,6 +617,14 @@ test('upload validates attachments and applies location tags and AI disclosure o
             assert.equal(response.status, 200);
             assert.deepEqual(await response.json(), { id: '999' });
             const batch = storyCalls.slice(start);
+            if (mode !== 'off') {
+                batch.forEach((target, index) =>
+                    assertPublishingTransport(
+                        target,
+                        storyOptions[start + index]
+                    )
+                );
+            }
             const parent = batch.at(-1);
             assert.equal(
                 parent.searchParams.get('is_made_with_ai'),
@@ -665,12 +675,21 @@ test('upload validates attachments and applies location tags and AI disclosure o
     assert.equal(reads, 0);
 });
 
+function assertPublishingTransport(target, options) {
+    assert.equal(target.origin, 'https://graph.threads.com');
+    assert.equal(target.searchParams.get('access_token'), 'synthetic-token');
+    assert.equal(options.httpsAgent.options.rejectUnauthorized, true);
+    assert.equal(options.maxRedirects, 0);
+    assert.equal(options.timeout, 30000);
+}
+
 test('publishing returns the Story outcome with no extra Graph request', async (t) => {
     const calls = [];
     let providerStatus;
     const { request, logs } = await startApp(t, {
-        post(url) {
+        post(url, _body, options) {
             const target = new URL(url);
+            assertPublishingTransport(target, options);
             calls.push(target);
             const publishing =
                 target.pathname.endsWith('/threads_publish') ||
@@ -704,7 +723,11 @@ test('publishing returns the Story outcome with no extra Graph request', async (
         const before = calls.length;
         const response = await request(
             '/publish',
-            uploadForm({ containerId: '999', story: '1' })
+            uploadForm(
+                status === 'SUCCESS'
+                    ? { containerId: '999' }
+                    : { containerId: '999', story: '1' }
+            )
         );
         assert.equal(response.status, 200);
         assert.deepEqual(await response.json(), {
