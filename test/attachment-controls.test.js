@@ -53,8 +53,11 @@ test('media hides and disables text attachments, restores drafts, and preserves 
         '.attach-image-media-control': element(),
         '.reply-options-media-control': element(),
     };
+    const autoPublish = element('on');
     const fields = {
+        autoPublishText: autoPublish,
         'is-made-with-ai': ai,
+        'instagram-story-mode': element('dark'),
         'media-type': mediaType,
         'link-attachment': link,
         'location-id': element('123'),
@@ -108,6 +111,7 @@ test('media hides and disables text attachments, restores drafts, and preserves 
     await pollButton.events.click({ preventDefault() {} });
     assert.equal(pollOptions.style.display, 'block');
     assert.equal(pollButton.textContent, 'Remove Poll 🗳️');
+    autoPublish.checked = true;
     for (const [count, type, label] of [
         [1, 'Image', 'Image 🖼️'],
         [1, 'Video', 'Video 🎬'],
@@ -117,6 +121,8 @@ test('media hides and disables text attachments, restores drafts, and preserves 
         attachments.querySelector = () => ({ value: type });
         await update(count, attachments);
         assert.equal(mediaType.innerText, label);
+        assert.equal(autoPublish.disabled, true);
+        assert.equal(autoPublish.checked, true);
         assertTextAttachments(false);
         assert.equal(link.value, 'https://example.invalid/draft');
         assert.deepEqual(
@@ -128,6 +134,8 @@ test('media hides and disables text attachments, restores drafts, and preserves 
     assertTextAttachments(false);
     attachments.children = [];
     await update(0, attachments);
+    assert.equal(autoPublish.disabled, false);
+    assert.equal(autoPublish.checked, true);
     assertTextAttachments(true);
     assert.equal(pollOptions.style.display, 'block');
     assert.equal(controls['.ghost-post-media-control'].style.display, 'none');
@@ -143,6 +151,8 @@ test('media hides and disables text attachments, restores drafts, and preserves 
     assert.equal(ai.checked, false);
     assert.equal(ai.disabled, true);
     assert.equal(location.disabled, true);
+    assert.equal(fields['instagram-story-mode'].value, 'off');
+    assert.equal(fields['instagram-story-mode'].disabled, true);
     assertTextAttachments(false);
     assert.equal(link.value, '');
     assert.deepEqual(
@@ -156,6 +166,8 @@ test('media hides and disables text attachments, restores drafts, and preserves 
     assert.equal(location.value, '');
     assert.equal(ai.checked, false);
     assert.equal(ai.disabled, false);
+    assert.equal(fields['instagram-story-mode'].disabled, false);
+    assert.equal(fields['instagram-story-mode'].value, 'off');
     assert.equal(location.disabled, false);
     assertTextAttachments(true);
 
@@ -167,6 +179,10 @@ test('media hides and disables text attachments, restores drafts, and preserves 
     assert.match(checkbox, /type="checkbox"/);
     assert.match(checkbox, /value="on"/);
     assert.doesNotMatch(checkbox, /\b(?:checked|disabled)\b/);
+    assert.match(
+        html,
+        /<select id="instagram-story-mode" name="instagramStoryMode"><option value="off" selected>Off<\/option>/
+    );
     assert.match(
         html,
         /<div class="poll-attachment-media-control(?: [^"]+)?"><button id="poll-attachment-button"/

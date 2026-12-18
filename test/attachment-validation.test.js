@@ -66,6 +66,8 @@ async function startApp(t, api) {
         /name="csrf-token" content="([a-f0-9]{64})"/
     )[1];
     return {
+        base,
+        cookie,
         logs,
         request: (route, body) =>
             fetch(base + route, {
@@ -560,6 +562,190 @@ test('upload validates attachments and applies location tags and AI disclosure o
         'true'
     );
     assert.equal(autoPublishTarget.searchParams.get('is_made_with_ai'), 'true');
+
+    const storyCalls = [];
+    let reads = 0;
+    const stories = await startApp(t, {
+        get() {
+            reads++;
+            throw new Error('Unexpected read.');
+        },
+        post: async (url) => {
+            storyCalls.push(new URL(url));
+            return { status: 200, data: { id: '999' } };
+        },
+    });
+    for (const values of [
+        { instagramStoryMode: 'bad' },
+        { instagramStoryMode: ['light', 'dark'] },
+        { instagramStoryMode: 'light', ghostPostMedia: 'true' },
+    ]) {
+        await checkError(
+            await stories.request('/upload', uploadForm(values)),
+            400,
+            values.ghostPostMedia
+                ? 'Ghost posts cannot be shared to Instagram Stories.'
+                : 'Choose Off, Light, or Dark for Instagram Stories.'
+        );
+        assert.equal(storyCalls.length, 0);
+        assert.equal(reads, 0);
+    }
+    for (const mode of ['off', 'light', 'dark']) {
+        for (const fields of [
+            {},
+            media,
+            {
+                attachmentType: ['Video'],
+                attachmentUrl: ['https://example.invalid/video.mp4'],
+            },
+            mediaSet(2, 'mixed'),
+        ]) {
+            const start = storyCalls.length;
+            const types = fields.attachmentType ?? [];
+            const carousel = types.length > 1;
+            const aiDisclosure = carousel && mode === 'dark';
+            const response = await stories.request(
+                '/upload',
+                uploadForm({
+                    ...fields,
+                    instagramStoryMode: mode,
+                    ...(aiDisclosure ? { isMadeWithAI: 'on' } : {}),
+                })
+            );
+            assert.equal(response.status, 200);
+            assert.deepEqual(await response.json(), { id: '999' });
+            const batch = storyCalls.slice(start);
+            const parent = batch.at(-1);
+            assert.equal(
+                parent.searchParams.get('is_made_with_ai'),
+                aiDisclosure ? 'true' : null
+            );
+            assert.equal(batch.length, carousel ? types.length + 1 : 1);
+            assert.equal(
+                parent.searchParams.get('media_type'),
+                carousel ? 'CAROUSEL' : types[0]?.toUpperCase() ?? 'TEXT'
+            );
+            if (carousel) {
+                assert.equal(
+                    parent.searchParams.get('children').split(',').length,
+                    types.length
+                );
+            }
+
+            assert.equal(
+                parent.searchParams.get('crossreshare_to_ig'),
+                mode === 'off' ? null : 'true'
+            );
+            assert.equal(
+                parent.searchParams.get('crossreshare_to_ig_dark_mode'),
+                mode === 'dark' ? 'true' : null
+            );
+            for (const [index, child] of batch.slice(0, -1).entries()) {
+                assert.equal(child.searchParams.has('is_made_with_ai'), false);
+                assert.equal(
+                    child.searchParams.get('is_carousel_item'),
+                    'true'
+                );
+                assert.equal(
+                    child.searchParams.get('media_type'),
+                    types[index].toUpperCase()
+                );
+                assert.equal(
+                    child.searchParams.has('crossreshare_to_ig'),
+                    false
+                );
+                assert.equal(
+                    child.searchParams.has('crossreshare_to_ig_dark_mode'),
+                    false
+                );
+            }
+        }
+    }
+    assert.deepEqual(stories.logs, []);
+    assert.equal(reads, 0);
+});
+
+test('publishing returns the Story outcome with no extra Graph request', async (t) => {
+    const calls = [];
+    let providerStatus;
+    const { request, logs } = await startApp(t, {
+        post(url) {
+            const target = new URL(url);
+            calls.push(target);
+            const publishing =
+                target.pathname.endsWith('/threads_publish') ||
+                target.searchParams.get('auto_publish_text') === 'true';
+            return {
+                status: 200,
+                data: publishing
+                    ? {
+                          id: '888',
+                          ...(providerStatus && {
+                              crossreshare_to_ig_status: providerStatus,
+                          }),
+                      }
+                    : { id: '999' },
+            };
+        },
+    });
+    const page = await request('/publish/999?story=1');
+    assert.match(await page.text(), /name="story" value="1"/);
+    const created = await request(
+        '/upload',
+        uploadForm({ instagramStoryMode: 'light' })
+    );
+    assert.deepEqual(await created.json(), { id: '999' });
+    for (const [status, expected] of [
+        ['SUCCESS', 'SUCCESS'],
+        ['FAILED', 'FAILED'],
+        [undefined, 'UNKNOWN'],
+    ]) {
+        providerStatus = status;
+        const before = calls.length;
+        const response = await request(
+            '/publish',
+            uploadForm({ containerId: '999', story: '1' })
+        );
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), {
+            id: '888',
+            storyStatus: expected,
+        });
+        assert.equal(calls.length, before + 1);
+        assert.equal(calls.at(-1).pathname, '/456/threads_publish');
+        assert.equal(calls.at(-1).searchParams.get('creation_id'), '999');
+        for (const key of [
+            'crossreshare_to_ig',
+            'crossreshare_to_ig_dark_mode',
+            'story',
+        ])
+            assert.equal(calls.at(-1).searchParams.has(key), false);
+    }
+    providerStatus = 'SUCCESS';
+    const before = calls.length;
+    const auto = await request(
+        '/upload',
+        uploadForm({ instagramStoryMode: 'dark', autoPublishText: 'on' })
+    );
+    assert.equal(auto.status, 200);
+    assert.deepEqual(await auto.json(), { id: '888', storyStatus: 'SUCCESS' });
+    assert.equal(calls.length, before + 1);
+    assert.equal(calls.at(-1).pathname, '/456/threads');
+    assert.equal(calls.at(-1).searchParams.get('auto_publish_text'), 'true');
+    assert.equal(calls.at(-1).searchParams.get('crossreshare_to_ig'), 'true');
+    assert.equal(
+        calls.at(-1).searchParams.get('crossreshare_to_ig_dark_mode'),
+        'true'
+    );
+    const authorization = await request('/login');
+    const scopes = new URL(authorization.headers.get('location')).searchParams
+        .get('scope')
+        .split(',');
+    assert.equal(
+        scopes.filter((scope) => scope === 'threads_share_to_instagram').length,
+        1
+    );
+    assert.deepEqual(logs, []);
 });
 
 test('browser rejects incompatible media attachments before submitting', () => {

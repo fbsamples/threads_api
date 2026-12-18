@@ -1,20 +1,28 @@
 extends layout.pug
 
+block head
+    meta(name='viewport' content='width=device-width, initial-scale=1')
+
 block content
-    p Your container was successfully created.
-    p You will be able to publish it once it finishes processing the content.
+    include instagram_story_result.pug
+    #publish-controls
+        p Your container was successfully created.
+        p You will be able to publish it once it finishes processing the content.
 
-    div
-        p Current status:&nbsp;
-            span#container-status Unknown
+        div
+            p Current status:&nbsp;
+                span#container-status Unknown
 
-    div#status-explanation
+        div#status-explanation
 
-    p#error-message
+        p#error-message
 
-    form#form(action='/publish' method='POST')
-        input#container-id(type='hidden' name='containerId' value=containerId)
-        input#submit.threads-button(type='submit' value='Publish' disabled='disabled')
+        form#form(action='/publish' method='POST')
+            input#container-id(type='hidden' name='containerId' value=containerId)
+            if shareToStory
+                input(type='hidden' name='story' value='1')
+            p#publish-uncertainty(role='alert')
+            input#submit.threads-button(type='submit' value='Publish' disabled='disabled')
 
     template#template-status-FINISHED
         p All set! You can publish your thread now. 🧵

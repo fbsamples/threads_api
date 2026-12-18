@@ -20,6 +20,7 @@ async function queryContainerStatus() {
         .getAttribute('value');
 
     const statusDOMElement = document.getElementById('container-status');
+    document.getElementById('submit').disabled = true;
     statusDOMElement.innerText = QUERYING_STATUS_TEXT;
 
     onAsyncRequestStarting();
@@ -52,10 +53,12 @@ async function queryContainerStatus() {
             errorMessage.textContent = 'The post could not be processed.';
             break;
         case 'EXPIRED':
-            errorMessage.textContent = 'The publishing container has expired.';
+            document.getElementById('error-message').textContent =
+                'The media container expired without publishing.';
             break;
         case 'PUBLISHED':
-            errorMessage.textContent = 'This post has already been published.';
+            document.getElementById('error-message').textContent =
+                'This media has already been published. Check Threads for your post.';
             break;
         default:
             status = 'Unknown';
@@ -73,12 +76,13 @@ function updateView(statusDOMElement, status) {
     const explanationTemplate = document.getElementById(
         `template-status-${status}`
     );
-    if (explanationTemplate) {
-        const explanationParentDOMElement =
-            document.getElementById('status-explanation');
-        if (explanationParentDOMElement) {
-            const explanationNode = explanationTemplate.content.cloneNode(true);
-            explanationParentDOMElement.replaceChildren(explanationNode);
-        }
+    const explanationParentDOMElement =
+        document.getElementById('status-explanation');
+    if (explanationParentDOMElement) {
+        explanationParentDOMElement.replaceChildren(
+            ...(explanationTemplate
+                ? [explanationTemplate.content.cloneNode(true)]
+                : [])
+        );
     }
 }
